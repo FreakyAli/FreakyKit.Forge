@@ -605,4 +605,52 @@ public sealed class NewMemberDiagnosticsTests : AnalyzerTestBase
             """;
         AssertContainsDiagnostic(source, "FKF108");
     }
+
+    [Fact]
+    public void FKF100_FKF101_Messages_UseDeclaredMemberNames()
+    {
+        const string source = """
+            using FreakyKit.Forge;
+            namespace TestNs
+            {
+                public class Source { public string Name { get; set; } = ""; public string PasswordHash { get; set; } = ""; }
+                public class Dest   { public string Name { get; set; } = ""; public string EmailAddress { get; set; } = ""; }
+                [Forge]
+                public static partial class MyForges
+                {
+                    public static partial Dest ToDest(Source source);
+                }
+            }
+            """;
+        var diagnostics = GetAnalyzerDiagnostics(source);
+        var fkf100 = Assert.Single(diagnostics, d => d.Id == "FKF100");
+        var fkf101 = Assert.Single(diagnostics, d => d.Id == "FKF101");
+        Assert.Contains("EmailAddress", fkf100.GetMessage());
+        Assert.DoesNotContain("emailaddress", fkf100.GetMessage());
+        Assert.Contains("PasswordHash", fkf101.GetMessage());
+    }
+
+    [Fact]
+    public void FKF100_NotEmitted_ForFlatteningThroughInheritedProperties()
+    {
+        const string source = """
+            using FreakyKit.Forge;
+            namespace TestNs
+            {
+                public class AddressBase { public string City { get; set; } = ""; }
+                public class Address : AddressBase { }
+                public class EntityBase { public Address Address { get; set; } = new(); }
+                public class Source : EntityBase { }
+                public class Dest { public string AddressCity { get; set; } = ""; }
+                [Forge]
+                public static partial class MyForges
+                {
+                    [ForgeMethod(AllowFlattening = true)]
+                    public static partial Dest ToDest(Source source);
+                }
+            }
+            """;
+        AssertNotContainsDiagnostic(source, "FKF100");
+        AssertNotContainsDiagnostic(source, "FKF043");
+    }
 }

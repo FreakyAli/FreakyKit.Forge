@@ -553,53 +553,56 @@ public class Person    { private string Name { get; set; } }   // FKF113 — mem
 public class PersonDto { public string Name { get; set; } }
 ```
 
-### FKF530 — Ambiguous flattening auto-resolved
+### FKF530 — Ambiguous flattening
 
 | | |
 |--|--|
 | **Severity** | Error |
 | **Category** | FreakyKit.Forge.MemberMatching |
-| **Message** | Destination member '{0}' matched via ambiguous flattening: multiple prefixes could match '{1}'. The longest prefix '{2}' was selected. Ambiguous flattening is not allowed — explicitly resolve this by renaming the destination member or excluding one of the source properties with [ForgeIgnore]. |
+| **Message** | Destination member '{0}' can be flattened from more than one source path (for example '{2}'). Ambiguous flattening is not allowed: add [ForgeIgnore] to the source property on the path you don't want, or rename a member so only one path matches. |
 
-**Error — blocks source generation.** Emitted when a destination member name could be decomposed in multiple ways. Ambiguous flattening is a strict validation error designed to prevent silent bugs from unclear mappings. The generator detects this and requires explicit resolution.
-
-To fix, choose one of the following:
-1. **Rename the destination member** to be unambiguous — make it clear which path should be used
-2. **Exclude the ambiguous source property** using `[ForgeIgnore]` on the source type to eliminate the ambiguity
-3. **Restructure your types** to avoid overlapping property names that create ambiguity
-
-Example: if a destination has `AddressCityName` and the source has both `AddressCity` (with property `Name`) and `Address.CityName`, the ambiguity must be resolved explicitly. The generator will not silently pick the longest prefix.
+**Error — blocks source generation.** Emitted when a destination member name decomposes into more than one *complete* source path whose final property type matches the destination type. Partial matches that dead-end, or that end in a different type, don't count — so a name like `AddressCity` next to `Address.City` isn't ambiguous unless both paths actually resolve. Forge never silently picks one of two valid paths.
 
 ```csharp
+public class Address     { public string CityName { get; set; } = ""; }
+public class AddressCity { public string Name { get; set; } = ""; }
+
 public class Source
 {
-    public Address Address { get; set; }      // has City.Name
-    public string AddressCity { get; set; }   // also has CityName property
+    public Address Address { get; set; } = new();         // Address.CityName
+    public AddressCity AddressCity { get; set; } = new(); // AddressCity.Name
 }
-
-public class Dest { public string AddressCityName { get; set; } }
+public class Dest { public string AddressCityName { get; set; } = ""; }
 
 [ForgeMethod(AllowFlattening = true)]
-public static partial Dest ToDto(Source source);
-// FKF530 Error: Could be Address.City.Name or AddressCity.Name — ambiguous!
-
-// Fix 1: Rename destination member to be specific
-public class Dest { public string AddressCityPropertyName { get; set; } }
-
-// Fix 2: Exclude the ambiguous source property
-public class Source
-{
-    public Address Address { get; set; }      // has City.Name
-    [ForgeIgnore] public string AddressCity { get; set; }   // excluded
-}
-
-// Fix 3: Rename the source property to avoid overlap
-public class Source
-{
-    public Address Address { get; set; }      // has City.Name
-    public string CityFullName { get; set; }  // different name
-}
+public static partial Dest ToDto(Source source);   // FKF530 — both paths resolve 'AddressCityName'
 ```
+
+To fix, make exactly one path resolve:
+
+```csharp
+// Fix 1: ignore the source property on the path you don't want — flattening skips ignored properties
+public class Source
+{
+    public Address Address { get; set; } = new();
+    [ForgeIgnore(Side = ForgeIgnoreSide.Source)] public AddressCity AddressCity { get; set; } = new();
+}
+// Generates: __result.AddressCityName = source.Address?.CityName;
+
+// Fix 2: rename a member so the names no longer overlap
+public class Source
+{
+    public Address Address { get; set; } = new();
+    public AddressCity PrimaryCity { get; set; } = new();
+}
+
+// Fix 3: take the member out of flattening and set it yourself in an after-hook
+public class Dest { [ForgeIgnore] public string AddressCityName { get; set; } = ""; }
+static partial void OnAfterToDto(Source source, Dest result);
+static partial void OnAfterToDto(Source source, Dest result) => result.AddressCityName = source.Address.CityName;
+```
+
+`[ForgeMap]` takes a member name, not a path — `[ForgeMap("Address.CityName")]` reports FKF104.
 
 ### FKF531 — Deep flattening detected
 
@@ -633,7 +636,7 @@ No action required — this is informational only.
 | **Category** | FreakyKit.Forge.MemberMatching |
 | **Message** | Destination member '{0}' exceeds the maximum flattening depth of 10 levels. Flattening stopped. |
 
-Emitted when a destination member's flattened path would require traversing more than 10 levels of nested properties. Flattening is limited to 10 levels to prevent unbounded recursive traversal and excessive generated code.
+Emitted when a destination member's flattened path would require traversing more than 10 levels of nested properties. Also emitted when a shallower path resolves but another candidate path passes the limit, because the mapping can't then be proven unambiguous. Flattening is limited to 10 levels to prevent unbounded recursive traversal and excessive generated code.
 
 To fix:
 - Restructure the source type hierarchy to be less deeply nested
@@ -1579,68 +1582,47 @@ public static partial class MyForges
 }
 ```
 
-### FKF527 — [ForgeMap] on source type member
+### FKF527 — [ForgeMap] has no effect
 
 | | |
 |--|--|
 | **Severity** | Warning |
 | **Category** | FreakyKit.Forge.MemberMatching |
-| **Message** | [ForgeMap] on '{0}' has no effect. [ForgeMap] is meant for destination type members. This attribute only takes effect when applied to the actual destination type being generated to. |
+| **Message** | [ForgeMap] on '{0}' has no effect: {1} |
 
-`[ForgeMap]` only affects properties and fields on the **destination type**, not the source type. If you put it on a source type member, it is silently ignored.
-
-**Fix:** Move the `[ForgeMap]` attribute from the source type to the destination type property.
+`[ForgeMap]` works on both sides of a mapping. On a **destination** member it names the source member to read. On a **source** member it renames the member's lookup key and carries `DefaultValue`, `IgnoreIfNull`, `ShareReference`, and `Condition`. FKF527 is emitted only when the attribute's type isn't the source or destination of any forge method, so it can't do anything.
 
 ```csharp
-// Wrong — FKF527: [ForgeMap] on source type member
-public class Person
-{
-    [ForgeMap("FullName")]
-    public string Name { get; set; }
-}
+// Both of these work — no FKF527
+public class Person    { [ForgeMap("FullName")] public string Name { get; set; } = ""; }   // source side: key renamed
+public class PersonDto { public string FullName { get; set; } = ""; }
 
-public class PersonDto { public string FullName { get; set; } }
+public class Order     { public string Name { get; set; } = ""; }
+public class OrderDto  { [ForgeMap("Name")] public string Title { get; set; } = ""; }   // destination side
 
-// Correct
-public class Person { public string Name { get; set; } }
-
-public class PersonDto
-{
-    [ForgeMap("Name")]
-    public string FullName { get; set; }
-}
+// FKF527 — Draft isn't mapped from or to by any forge method
+public class Draft { [ForgeMap("Other")] public string Name { get; set; } = ""; }
 ```
 
-### FKF528 — [ForgeIgnore] on source type member
+### FKF528 — [ForgeIgnore] has no effect
 
 | | |
 |--|--|
 | **Severity** | Warning |
 | **Category** | FreakyKit.Forge.MemberMatching |
-| **Message** | [ForgeIgnore] on '{0}' has no effect. [ForgeIgnore] is meant for destination type members. This attribute only takes effect when applied to the actual destination type being generated to. |
+| **Message** | [ForgeIgnore] on '{0}' has no effect: {1} |
 
-`[ForgeIgnore]` only affects properties and fields on the **destination type**. If you put it on a source type member, it has no effect.
+`[ForgeIgnore]` excludes a member on the side(s) given by `Side` (default `Both`). On a source type it stops the member from being read — including as a step in a flattening path. On a destination type it stops the member from being assigned. FKF528 is emitted when that can't happen:
 
-**Fix:** Move the `[ForgeIgnore]` attribute from the source type to the destination type property.
+- the type isn't the source or destination of any forge method, or
+- `Side = Source` on a type that is only ever a destination, or `Side = Destination` on a type that is only ever a source.
 
 ```csharp
-// Wrong — FKF528: [ForgeIgnore] on source type member
-public class Person
-{
-    [ForgeIgnore]
-    public string InternalId { get; set; }
-}
+// Works — no FKF528: Secret is never read from Person
+public class Person { [ForgeIgnore] public string Secret { get; set; } = ""; }
 
-public class PersonDto { public string InternalId { get; set; } }
-
-// Correct
-public class Person { public string InternalId { get; set; } }
-
-public class PersonDto
-{
-    [ForgeIgnore]
-    public string InternalId { get; set; }
-}
+// FKF528 — Person is only used as a source, so a destination-side ignore does nothing
+public class Person { [ForgeIgnore(Side = ForgeIgnoreSide.Destination)] public string Secret { get; set; } = ""; }
 ```
 
 ---

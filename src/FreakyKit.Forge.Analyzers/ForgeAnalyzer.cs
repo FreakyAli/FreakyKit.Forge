@@ -946,7 +946,7 @@ public sealed class ForgeAnalyzer : DiagnosticAnalyzer
                         var loc107 = forgeMethod.Locations.FirstOrDefault();
                         if (loc107 != null)
                             Report(context, Diagnostic.Create(
-                                ForgeDiagnostics.ReadOnlyDestinationMember, loc107, destType.Name, key));
+                                ForgeDiagnostics.ReadOnlyDestinationMember, loc107, destType.Name, MemberDisplayName(destType, key)));
                     }
                 }
                 continue;
@@ -975,7 +975,7 @@ public sealed class ForgeAnalyzer : DiagnosticAnalyzer
                         descriptor,
                         loc,
                         destType.Name,
-                        key,
+                        MemberDisplayName(destType, key),
                         sourceType.Name));
                 }
                 continue;
@@ -1062,7 +1062,7 @@ public sealed class ForgeAnalyzer : DiagnosticAnalyzer
                     Report(context, Diagnostic.Create(
                         ForgeDiagnostics.NestedForgingDisabled,
                         loc,
-                        key,
+                        MemberDisplayName(destType, key),
                         srcMember.Type.Name,
                         destMember.Type.Name));
                 }
@@ -1100,7 +1100,7 @@ public sealed class ForgeAnalyzer : DiagnosticAnalyzer
                         descriptor,
                         loc,
                         sourceType.Name,
-                        key,
+                        MemberDisplayName(sourceType, key),
                         destType.Name));
                 }
             }
@@ -1409,8 +1409,8 @@ public sealed class ForgeAnalyzer : DiagnosticAnalyzer
             .Any(m =>
                 m.GetAttributes().Any(a =>
                     IsForgeAttribute(a, "FreakyKit.Forge.ForgeConverterAttribute")) &&
-                m.Parameters[0].Type.ToDisplayString() == sourceType.ToDisplayString() &&
-                m.ReturnType.ToDisplayString() == destType.ToDisplayString());
+                TypeIdentity(m.Parameters[0].Type) == TypeIdentity(sourceType) &&
+                TypeIdentity(m.ReturnType) == TypeIdentity(destType));
     }
 
     private static bool IsCollectionType(ITypeSymbol type)
@@ -1480,7 +1480,7 @@ public sealed class ForgeAnalyzer : DiagnosticAnalyzer
     private static bool CanFlatten(INamedTypeSymbol sourceType, string destKeyLower, ITypeSymbol destMemberType, out string? sourceNavKey)
     {
         sourceNavKey = null;
-        foreach (var member in sourceType.GetMembers())
+        foreach (var member in MembersIncludingInherited(sourceType))
         {
             if (member.IsStatic || member.DeclaredAccessibility == Accessibility.Private) continue;
             if (member is not IPropertySymbol prop || prop.IsIndexer) continue;
@@ -1492,12 +1492,12 @@ public sealed class ForgeAnalyzer : DiagnosticAnalyzer
             var remainder = destKeyLower.Substring(prefixLower.Length);
             if (prop.Type is INamedTypeSymbol nestedType)
             {
-                foreach (var nestedMember in nestedType.GetMembers())
+                foreach (var nestedMember in MembersIncludingInherited(nestedType))
                 {
                     if (nestedMember.IsStatic || nestedMember.DeclaredAccessibility == Accessibility.Private) continue;
                     if (nestedMember is IPropertySymbol nestedProp &&
                         nestedProp.Name.ToLowerInvariant() == remainder &&
-                        nestedProp.Type.ToDisplayString() == destMemberType.ToDisplayString())
+                        TypeIdentity(nestedProp.Type) == TypeIdentity(destMemberType))
                     {
                         sourceNavKey = prefixLower;
                         return true;
@@ -1508,6 +1508,13 @@ public sealed class ForgeAnalyzer : DiagnosticAnalyzer
         return false;
     }
 
+    private static IEnumerable<ISymbol> MembersIncludingInherited(INamedTypeSymbol type)
+    {
+        for (var current = type; current != null && current.SpecialType != SpecialType.System_Object; current = current.BaseType)
+            foreach (var member in current.GetMembers())
+                yield return member;
+    }
+
     private static bool NestedForgeExists(INamedTypeSymbol forgeClass, ITypeSymbol sourceType, ITypeSymbol destType)
     {
         return forgeClass.GetMembers()
@@ -1515,8 +1522,8 @@ public sealed class ForgeAnalyzer : DiagnosticAnalyzer
             .Where(m => m.IsStatic && m.IsPartialDefinition)
             .Any(m =>
                 m.Parameters.Length == 1 &&
-                m.Parameters[0].Type.ToDisplayString() == sourceType.ToDisplayString() &&
-                m.ReturnType.ToDisplayString() == destType.ToDisplayString());
+                TypeIdentity(m.Parameters[0].Type) == TypeIdentity(sourceType) &&
+                TypeIdentity(m.ReturnType) == TypeIdentity(destType));
     }
 
     private static bool TryImplicitConversion(
@@ -1606,6 +1613,36 @@ public sealed class ForgeAnalyzer : DiagnosticAnalyzer
         }
         return false;
     }
+
+    /// <summary>
+    /// The declared name of the member behind a normalized lookup key (lowercased, [ForgeMap]-renamed),
+    /// for diagnostic messages. Falls back to the key if no member matches.
+    /// </summary>
+    private static string MemberDisplayName(INamedTypeSymbol type, string key)
+    {
+        for (var current = type; current != null; current = current.BaseType)
+        {
+            foreach (var member in current.GetMembers())
+            {
+                if (member.IsStatic || member is not (IPropertySymbol or IFieldSymbol) || member.IsImplicitlyDeclared)
+                    continue;
+                var effective = (GetForgeMapName(member) ?? member.Name).ToLowerInvariant();
+                if (effective == key)
+                    return member.Name;
+            }
+        }
+        return key;
+    }
+
+    private static readonly SymbolDisplayFormat TypeIdentityFormat =
+        SymbolDisplayFormat.CSharpErrorMessageFormat.RemoveMiscellaneousOptions(
+            SymbolDisplayMiscellaneousOptions.IncludeNullableReferenceTypeModifier);
+
+    /// <summary>
+    /// Type key for matching that ignores nullable reference annotations (Address? == Address), matching
+    /// the generator. Nullable value types (int?) stay distinct.
+    /// </summary>
+    private static string TypeIdentity(ITypeSymbol type) => type.ToDisplayString(TypeIdentityFormat);
 
     private static bool IsMemberAccessibleFromStaticContext(ISymbol member, IAssemblySymbol? forgeAssembly)
     {

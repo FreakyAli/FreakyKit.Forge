@@ -1,0 +1,43 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <IsPackable>false</IsPackable>
+    <RootNamespace>FreakyKit.Forge.Samples.EFCore</RootNamespace>
+    <!-- Write the Forge-generated source to obj/ so you can read what the generator produced. -->
+    <EmitCompilerGeneratedFiles>true</EmitCompilerGeneratedFiles>
+    <!--
+      FKF101 = "source member has no matching destination member". Read-model DTOs drop
+      columns on purpose (that is what keeps PasswordHash out of the SELECT), so the
+      warning is noise for this project.
+    -->
+    <NoWarn>$(NoWarn);FKF101</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" Version="8.0.11" />
+  </ItemGroup>
+
+  <!--
+    Inside this repo the sample references the Forge projects directly.
+    In your own app, replace all four with one NuGet package
+    (it brings the analyzer and the core FreakyKit.Forge attributes with it):
+      <PackageReference Include="FreakyKit.Forge.Generator" Version="x.y.z" />
+  -->
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\FreakyKit.Forge\FreakyKit.Forge.csproj" />
+    <ProjectReference Include="..\..\src\FreakyKit.Forge.Diagnostics\FreakyKit.Forge.Diagnostics.csproj"
+                      OutputItemType="Analyzer"
+                      ReferenceOutputAssembly="false" />
+    <ProjectReference Include="..\..\src\FreakyKit.Forge.Generator\FreakyKit.Forge.Generator.csproj"
+                      OutputItemType="Analyzer"
+                      ReferenceOutputAssembly="false" />
+    <ProjectReference Include="..\..\src\FreakyKit.Forge.Analyzers\FreakyKit.Forge.Analyzers.csproj"
+                      OutputItemType="Analyzer"
+                      ReferenceOutputAssembly="false" />
+  </ItemGroup>
+
+</Project>

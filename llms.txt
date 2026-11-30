@@ -12,6 +12,8 @@ Forge generates partial method bodies at compile time that map properties betwee
 
 Generator depends on `FreakyKit.Forge.Analyzers` and `FreakyKit.Forge`, so one reference is enough. On 1.5.0 and earlier, also add `FreakyKit.Forge.Analyzers` explicitly.
 
+Scaffold a mapper: `dotnet new install FreakyKit.Forge.Templates` then `dotnet new forge-mapper -n Person --source Person --destination PersonDto [--update] [--expression] [--collection]`.
+
 ## Core Concepts
 
 **Source** = the type you map FROM (input). First parameter of a forge method.
@@ -126,7 +128,7 @@ With `AllowFlattening = true`, unmatched destination members are matched by deco
 
 ## Nested Forging
 
-With `AllowNestedForging = true`, type-mismatched members are converted by calling another forge method in the same class (or included via `[ForgeUses]`). Nullable reference annotations are ignored when matching (`Address?` uses a method taking `Address`; `List<Address?>` works). Null-safe: `source.X != null ? Convert(source.X) : null`.
+With `AllowNestedForging = true`, type-mismatched members are converted by calling another forge method in the same class (or included via `[ForgeUses]`). Nullable reference annotations are ignored when matching (`Address?` uses a method taking `Address`; `List<Address?>` works). Flattening follows inherited properties. Entities, DTOs, and mappers can live in different namespaces — the generated file copies the forge file's usings. Null-safe: `source.X != null ? Convert(source.X) : null`.
 
 ## Collection Mapping
 
@@ -148,7 +150,7 @@ Supports `Dictionary<string, object>` and `Dictionary<string, string>` as source
 
 ## Expression Projections (EF Core)
 
-`GenerateExpression = true` emits `Expression<Func<TSource, TDest>>` for `IQueryable.Select()`. Requires EF Core 8+. Nested forge methods are inlined (no `Expression.Invoke`). Members with `IgnoreIfNull`, `IgnoreIfDefault`, `Condition`, `[ForgeConverter]`, or non-translatable collection materializers are omitted with FKF506 — also inside inlined nested methods (reported with the member path, e.g. `Address.Zip`); nested methods from `[ForgeUses]` classes cannot be inlined. Update methods cannot have expressions (FKF504). Collection/dictionary methods get no expression property, nor does a method whose every member is excluded (FKF514) — put the flag on the element method. Cycle detection via FKF507. Depth warning at 4+ levels (FKF508), error at 7+ (FKF509).
+`GenerateExpression = true` emits `Expression<Func<TSource, TDest>>` for `IQueryable.Select()`. Requires EF Core 8+. Nested forge methods are inlined (no `Expression.Invoke`). Members with `IgnoreIfNull`, `IgnoreIfDefault`, `Condition`, `[ForgeConverter]`, or non-translatable collection materializers are omitted with FKF506 — also inside inlined nested methods (reported with the member path, e.g. `Address.Zip`); nested methods from `[ForgeUses]` classes cannot be inlined. Update methods cannot have expressions (FKF504). Collection/dictionary methods get no expression property, nor does a method whose every member is excluded (FKF514) — put the flag on the element method. Collection members are projected without a null check in the expression (EF never sees null collections; a null check would double the join) — compiled in memory against a null collection it throws. Runnable sample: samples/FreakyKit.Forge.Samples.EFCore. Cycle detection via FKF507. Depth warning at 4+ levels (FKF508), error at 7+ (FKF509).
 
 ## Before/After Hooks
 
@@ -243,9 +245,9 @@ Error-severity diagnostics block generation for the entire forge class. No parti
 | FKF524 | Error | [ForgeUses] without [Forge] |
 | FKF525 | Error | [ForgeMethod] without [Forge] class |
 | FKF526 | Error | [ForgeConverter] without [Forge] class |
-| FKF527 | Warn | [ForgeMap] on source type (no effect) |
-| FKF528 | Warn | [ForgeIgnore] on source type (no effect) |
-| FKF530 | Error | Ambiguous flattening |
+| FKF527 | Warn | [ForgeMap] has no effect (type not mapped) |
+| FKF528 | Warn | [ForgeIgnore] has no effect (type not mapped / Side unused) |
+| FKF530 | Error | Ambiguous flattening — >1 complete source path resolves |
 | FKF531 | Info | Deep flattening (3+ levels) |
 | FKF532 | Error | Flattening depth limit exceeded (>10) |
 | FKF533 | Error | Included profile class not found |
@@ -291,7 +293,8 @@ Forge ships code fix providers alongside the analyzer. When a diagnostic fires i
 
 ## Common Anti-Patterns
 
-- Putting `[ForgeMap]` or `[ForgeIgnore]` on **source** type members — they only work on destination types (FKF527/FKF528).
+- Using a dotted path in `[ForgeMap("Address.City")]` — it takes a member name (FKF104); use `AllowFlattening` for nested values.
+- Fixing ambiguous flattening (FKF530) by renaming the destination only — instead `[ForgeIgnore]` the source property on the unwanted path.
 - Using `[ForgeMethod]` without `[Forge]` on the class (FKF525).
 - Expecting `AllowNestedForging` to work without a matching forge method in scope.
 - Setting both `IgnoreIfNull` and `NullFallback` on the same member (FKF315).

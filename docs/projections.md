@@ -27,6 +27,13 @@ var dtos = await dbContext.People
 The expression property is named `{MethodName}Expression` — so `ToDto` produces `ToDtoExpression`,
 `MapOrder` produces `MapOrderExpression`, and so on.
 
+**Runnable sample:** `samples/FreakyKit.Forge.Samples.EFCore` is a small ASP.NET Core Minimal API on
+EF Core 8 + Sqlite that uses `GenerateExpression = true` end to end — flat, flattened, nested-object,
+and collection projections, each passed straight to `IQueryable.Select(...)`. Run it with
+`dotnet run --project samples/FreakyKit.Forge.Samples.EFCore`, then open `/sql` to see the single
+SQL statement behind each endpoint, and `/orders/imperative` to compare with `Include()` plus
+in-memory mapping (which reads every column, including the ones your DTO drops).
+
 ## Requirements
 
 - **EF Core 8 or later** if you intend to use the expression against a database. EF Core 6 and 7
@@ -138,6 +145,15 @@ and blocks generation for the entire class. Drop the flag or split into a create
 | FKF514 | Warning | `GenerateExpression = true` but no expression property generated (collection/dictionary method, or every member excluded) |
 
 See [diagnostics.md](diagnostics.md) for the full diagnostic catalogue.
+
+## Collections and null
+
+In the expression property, collection members are projected **without a null check**:
+`Lines = source.Lines.Select(x => new LineDto { ... }).ToList()`. In SQL a collection navigation is
+never null (no rows project as an empty list), and EF can't translate `source.Lines == null` — it
+would evaluate it client-side, fetch every child column, and join the child table a second time.
+The imperative method keeps its null check. If you compile the expression and run it in memory
+(LINQ-to-objects) against an object whose collection is `null`, it throws — use the method there.
 
 ## Caveats
 

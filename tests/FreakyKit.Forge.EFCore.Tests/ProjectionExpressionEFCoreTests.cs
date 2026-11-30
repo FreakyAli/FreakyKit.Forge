@@ -181,6 +181,17 @@ public sealed class ProjectionExpressionEFCoreTests : IDisposable
         Assert.Contains(dto.Lines, l => l.Sku == "SKU-2" && l.Quantity == 5);
     }
 
+    [Fact]
+    public void Phase6_CollectionProjection_JoinsChildTableOnce()
+    {
+        // A null guard on the collection (`Lines == null ? null : ...`) can't be translated: EF then
+        // loads every OrderLine column client-side and adds a second LEFT JOIN for the projection.
+        var sql = _db.Orders.Select(OrderForges.ToDtoExpression).ToQueryString();
+
+        var joins = System.Text.RegularExpressions.Regex.Matches(sql, "JOIN \"OrderLines\"").Count;
+        Assert.Equal(1, joins);
+    }
+
     // ─── Phase 7: flattening (member chain across navigation) ────────────────
 
     [Fact]

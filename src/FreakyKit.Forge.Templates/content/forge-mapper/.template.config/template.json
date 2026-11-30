@@ -1,0 +1,53 @@
+{
+  "$schema": "http://json.schemastore.org/template",
+  "author": "FreakyAli",
+  "classifications": [ "Forge", "Mapping", "Code" ],
+  "identity": "FreakyKit.Forge.Templates.ForgeMapper",
+  "name": "Forge mapper class",
+  "description": "A [Forge] static partial class with a create mapping method (optionally update, expression projection, and collection methods). Requires the FreakyKit.Forge.Generator package.",
+  "shortName": "forge-mapper",
+  "tags": { "language": "C#", "type": "item" },
+  "sourceName": "Mapper",
+  "preferNameDirectory": false,
+  "symbols": {
+    "namespace": {
+      "type": "bind",
+      "binding": "msbuild:RootNamespace",
+      "replaces": "TemplateNamespace",
+      "defaultValue": "MyApp"
+    },
+    "source": {
+      "type": "parameter",
+      "datatype": "text",
+      "description": "Source type to map from.",
+      "defaultValue": "Source",
+      "replaces": "TemplateSource"
+    },
+    "destination": {
+      "type": "parameter",
+      "datatype": "text",
+      "description": "Destination type to map to.",
+      "defaultValue": "Destination",
+      "replaces": "TemplateDestination"
+    },
+    "update": {
+      "type": "parameter",
+      "datatype": "bool",
+      "description": "Also add an update method that copies onto an existing destination.",
+      "defaultValue": "false"
+    },
+    "expression": {
+      "type": "parameter",
+      "datatype": "bool",
+      "description": "Generate an Expression<Func<,>> property for IQueryable.Select (EF Core projections).",
+      "defaultValue": "false"
+    },
+    "collection": {
+      "type": "parameter",
+      "datatype": "bool",
+      "description": "Also add a List<Source> -> List<Destination> method.",
+      "defaultValue": "false"
+    }
+  },
+  "postActions": []
+}

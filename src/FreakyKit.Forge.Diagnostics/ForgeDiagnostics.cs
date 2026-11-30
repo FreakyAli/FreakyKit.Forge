@@ -989,45 +989,45 @@ public static class ForgeDiagnostics
         description: "[ForgeConverter] can only be used on methods in classes decorated with [Forge]. The containing class must be a static partial class with the [Forge] attribute.");
 
     /// <summary>
-    /// FKF527 (Warning): A member has [ForgeMap] but it is on a source type (not a destination type).
+    /// FKF527 (Warning): A member has [ForgeMap] but its type is not the source or destination of any forge method.
     /// [ForgeMap] only affects destination type members.
     /// </summary>
     public static readonly DiagnosticDescriptor ForgeMapOnSourceMember = new(
         id: "FKF527",
-        title: "ForgeMap on source type member",
-        messageFormat: "[ForgeMap] on '{0}' has no effect. [ForgeMap] is meant for destination type members. This attribute only takes effect when applied to the actual destination type being generated to.",
+        title: "ForgeMap has no effect",
+        messageFormat: "[ForgeMap] on '{0}' has no effect: {1}",
         category: Category_MemberMatching,
         defaultSeverity: DiagnosticSeverity.Warning,
         isEnabledByDefault: true,
-        description: "[ForgeMap] attributes are typically placed on destination type members to customize their mapping behavior. If this attribute appears on a source type (the type being mapped from), it has no effect and should be removed or moved to the destination type.");
+        description: "[ForgeMap] takes effect on members of a type that is the source or destination of a forge method (on a source member it renames the lookup key and supplies DefaultValue/IgnoreIfNull/ShareReference/Condition; on a destination member it picks the source member). On a type that no forge method maps from or to, it does nothing.");
 
     /// <summary>
-    /// FKF528 (Warning): A member has [ForgeIgnore] but it is on a source type (not a destination type).
+    /// FKF528 (Warning): A member has [ForgeIgnore] but it cannot take effect (type not mapped, or Side names an unused side).
     /// [ForgeIgnore] only affects destination type members.
     /// </summary>
     public static readonly DiagnosticDescriptor ForgeIgnoreOnSourceMember = new(
         id: "FKF528",
-        title: "ForgeIgnore on source type member",
-        messageFormat: "[ForgeIgnore] on '{0}' has no effect. [ForgeIgnore] is meant for destination type members. This attribute only takes effect when applied to the actual destination type being generated to.",
+        title: "ForgeIgnore has no effect",
+        messageFormat: "[ForgeIgnore] on '{0}' has no effect: {1}",
         category: Category_MemberMatching,
         defaultSeverity: DiagnosticSeverity.Warning,
         isEnabledByDefault: true,
-        description: "[ForgeIgnore] attributes are typically placed on destination type members to exclude them from mapping. If this attribute appears on a source type (the type being mapped from), it has no effect and should be removed or moved to the destination type.");
+        description: "[ForgeIgnore] excludes a member on the side(s) given by Side (default Both): on a source type it stops the member from being read (including as a flattening path), on a destination type it stops the member from being assigned. It has no effect on a type that no forge method maps from or to, or when Side names a side the type is never used on.");
 
     /// <summary>
-    /// FKF530 (Error): Ambiguous flattening was auto-resolved by preferring the longest prefix match.
+    /// FKF530 (Error): More than one complete flattening path resolves a destination member.
     /// When multiple source property paths could match a destination member name, the generator
     /// uses the longest-matching prefix to disambiguate, then continues recursively.
     /// This is an error to force explicit resolution and prevent silent bugs from unclear mappings.
     /// </summary>
     public static readonly DiagnosticDescriptor AmbiguousFlatteningAutoResolved = new(
         id: "FKF530",
-        title: "Ambiguous flattening auto-resolved",
-        messageFormat: "Destination member '{0}' matched via ambiguous flattening: multiple prefixes could match '{1}'. The longest prefix '{2}' was selected. Ambiguous flattening is not allowed — explicitly resolve this by renaming the destination member or excluding one of the source properties with [ForgeIgnore].",
+        title: "Ambiguous flattening",
+        messageFormat: "Destination member '{0}' can be flattened from more than one source path (for example '{2}'). Ambiguous flattening is not allowed: add [ForgeIgnore] to the source property on the path you don't want, or rename a member so only one path matches.",
         category: Category_MemberMatching,
         defaultSeverity: DiagnosticSeverity.Error,
         isEnabledByDefault: true,
-        description: "Ambiguous flattening occurs when multiple source property paths could match a destination member name's prefix. The generator uses a greedy longest-prefix strategy to disambiguate, but this can hide bugs and lead to unexpected mappings. This is now an error to force explicit, intentional naming. Resolve it by renaming the destination member to be unambiguous, excluding one of the ambiguous source properties with [ForgeIgnore], or adjusting your type structure to eliminate the ambiguity.");
+        description: "More than one complete source path (every segment matches and the final property type equals the destination type) resolves the destination member. Forge will not pick one silently. Exclude one path with [ForgeIgnore] on its source property, rename a member, or map the member in an after-hook.");
 
     /// <summary>
     /// FKF531 (Info): Deep flattening (3+ levels) was detected on a destination member.

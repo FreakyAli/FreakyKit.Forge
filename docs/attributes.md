@@ -444,64 +444,55 @@ public static partial Dest ToDto(Source source);
 - **FKF531 (Info)** — Deep flattening detected on a destination member (3+ levels of nesting). This is informational only — no action required, but you may want to consider if a simpler structure would be clearer.
 - **FKF532 (Error)** — Flattening nesting depth limit exceeded (>10 levels). Flattening is limited to 10 levels. Restructure the source type hierarchy or use nested forging instead.
 - **FKF544 (Warning)** — A flattened source path matches the destination member by name but its type differs (e.g. `Address.Zip` is `int`, `AddressZip` is `string`). Flattening requires an exact type match, so the member is left unmapped.
-- **FKF530 (Error)** — Ambiguous flattening detected. When multiple source property paths could match a destination member name prefix, the generator requires explicit resolution. See below for three fix strategies.
+- **FKF530 (Error)** — Ambiguous flattening: more than one complete source path resolves the destination member. A path counts only if every segment matches and the final property's type equals the destination type (nullable reference annotations ignored); prefixes that dead-end or end in a different type don't make it ambiguous. Forge never picks one of two valid paths silently.
+- **FKF532** is also reported when a shallower path resolves but another candidate passes the 10-level limit, because the mapping can't then be proven unambiguous.
 
 **Handling Ambiguous Flattening (FKF530):**
 
-Ambiguous flattening occurs when a destination member name matches multiple source paths. For example:
-
-**BEFORE (generates FKF530 Error):**
 ```csharp
-public class Address { public string City { get; set; } = ""; }
+public class Address     { public string CityName { get; set; } = ""; }
+public class AddressCity { public string Name { get; set; } = ""; }
+
 public class Source
 {
-    public Address Address { get; set; } = new();
-    public Address AddressCity { get; set; } = new();  // Conflict: AddressCity matches both
+    public Address Address { get; set; } = new();         // Address.CityName
+    public AddressCity AddressCity { get; set; } = new(); // AddressCity.Name
 }
-
-public class Dest
-{
-    public string AddressCity { get; set; } = "";  // Ambiguous: could be Address.City OR AddressCity (direct)
-}
+public class Dest { public string AddressCityName { get; set; } = ""; }
 
 [Forge]
 public static partial class MyForges
 {
     [ForgeMethod(AllowFlattening = true)]
-    public static partial Dest ToDest(Source source);  // FKF530 Error — ambiguous
+    public static partial Dest ToDest(Source source);  // FKF530 — both paths resolve AddressCityName
 }
 ```
 
-**Solution 1: Rename the destination member to be unambiguous**
-```csharp
-public class Dest
-{
-    [ForgeMap("Address.City")]
-    public string NestedAddressCity { get; set; } = "";  // Now unambiguous
-}
-```
-
-**Solution 2: Use [ForgeIgnore] to exclude one of the ambiguous sources**
+**Solution 1: ignore the source property on the path you don't want.** Flattening skips `[ForgeIgnore]`d source properties.
 ```csharp
 public class Source
 {
     public Address Address { get; set; } = new();
-    [ForgeIgnore] public Address AddressCity { get; set; } = new();  // Excluded, removes ambiguity
+    [ForgeIgnore(Side = ForgeIgnoreSide.Source)] public AddressCity AddressCity { get; set; } = new();
 }
+// Generates: __result.AddressCityName = source.Address?.CityName;
 ```
 
-**Solution 3: Restructure the source types to avoid overlapping names**
+**Solution 2: rename a member so only one path matches.**
 ```csharp
 public class Source
 {
-    public Address MainAddress { get; set; } = new();  // Renamed: no longer "Address"
-    public Address OptionalAddress { get; set; } = new();
+    public Address Address { get; set; } = new();
+    public AddressCity PrimaryCity { get; set; } = new();   // no longer a prefix of AddressCityName
 }
+```
 
-public class Dest
-{
-    public string AddressCity { get; set; } = "";  // Now unambiguous: matches MainAddress.City
-}
+**Solution 3: exclude the destination member and set it in an after-hook.**
+```csharp
+public class Dest { [ForgeIgnore] public string AddressCityName { get; set; } = ""; }
+
+static partial void OnAfterToDest(Source source, Dest result);
+static partial void OnAfterToDest(Source source, Dest result) => result.AddressCityName = source.Address.CityName;
 ```
 
 **Design Decision: Flattening vs Nested Forging**
@@ -663,32 +654,30 @@ Excludes a property or field from forge mapping. By default, the member is skipp
 
 ### Context Requirements
 
-`[ForgeIgnore]` is primarily meaningful on **destination type members**. When placed on a destination type property or field, it prevents that member from being assigned during mapping.
+`[ForgeIgnore]` works on either side of a mapping (see `Side` below):
 
-If `[ForgeIgnore]` is detected on a member of a type that is not being used as a destination in any forge operation, the generator emits **FKF528** (Warning) to alert you that the attribute has no effect.
+- On a **destination** member, the member is never assigned.
+- On a **source** member, the member is never read — including as a step in a flattening path, which is how you resolve an ambiguous flattening (FKF530).
+
+The generator emits **FKF528** (Warning) only when the attribute can't take effect: its type isn't the source or destination of any forge method, or `Side` names a side the type is never used on (e.g. `Side = Destination` on a type that is only ever a source).
 
 ```csharp
-// ✓ CORRECT: [ForgeIgnore] on destination type member
-public class Source { public string Name { get; set; } }
+public class Source
+{
+    public string Name { get; set; }
+    [ForgeIgnore] public string Secret { get; set; }   // never read from Source
+}
 public class Dest
 {
     public string Name { get; set; }
-    [ForgeIgnore]
-    public string InternalField { get; set; }  // correctly excluded from mapping
+    public string Secret { get; set; }
+    [ForgeIgnore] public string InternalField { get; set; }  // never assigned
 }
 
 [Forge]
 public static partial class MyForges
 {
     public static partial Dest ToDto(Source source);
-}
-
-// ✗ INEFFECTIVE: [ForgeIgnore] on source type (emits FKF528)
-public class Source
-{
-    public string Name { get; set; }
-    [ForgeIgnore]
-    public string InternalField { get; set; }  // FKF528 Warning — has no effect here
 }
 ```
 
@@ -733,32 +722,29 @@ Maps a property, field, or constructor parameter to a differently-named member o
 
 ### Context Requirements
 
-`[ForgeMap]` is primarily meaningful on **destination type members** and **constructor parameters**. When placed on a destination type property or field, it customizes how that member maps from the source type.
+`[ForgeMap]` works on destination members, source members, and constructor parameters:
 
-If `[ForgeMap]` is detected on a member of a type that is not being used as a destination in any forge operation, the generator emits **FKF527** (Warning) to alert you that the attribute has no effect.
+- On a **destination** member (or constructor parameter), it names the source member to read.
+- On a **source** member, it renames that member's lookup key, and carries the source-side options (`DefaultValue`, `IgnoreIfNull`, `ShareReference`, `Condition`).
+
+The name is a member name, not a path — `[ForgeMap("Address.City")]` reports FKF104; use flattening for nested values. The generator emits **FKF527** (Warning) only when the type isn't the source or destination of any forge method, so the attribute can't do anything.
 
 ```csharp
-// ✓ CORRECT: [ForgeMap] on destination type member
+// Destination side: Dest.CompleteName ← Source.FullName
 public class Source { public string FullName { get; set; } }
 public class Dest
 {
     [ForgeMap("FullName")]
-    public string CompleteName { get; set; }  // correctly maps from source.FullName
+    public string CompleteName { get; set; }
 }
 
-[Forge]
-public static partial class MyForges
-{
-    public static partial Dest ToDto(Source source);
-}
-
-// ✗ INEFFECTIVE: [ForgeMap] on source type (emits FKF527)
-public class Source
+// Source side: Source.FullName is matched as "CompleteName"
+public class Source2
 {
     [ForgeMap("CompleteName")]
-    public string FullName { get; set; }  // FKF527 Warning — has no effect here
+    public string FullName { get; set; }
 }
-public class Dest { public string CompleteName { get; set; } }
+public class Dest2 { public string CompleteName { get; set; } }
 ```
 
 ### Constructor

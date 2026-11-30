@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `samples/FreakyKit.Forge.Samples.EFCore`: ASP.NET Core Minimal API + EF Core 8/Sqlite sample using projection expressions end to end (flat, flattened, nested, collection), with a `/sql` endpoint showing the query behind each
+- `FreakyKit.Forge.Templates` package with a `dotnet new forge-mapper` item template (`--source`, `--destination`, `--update`, `--expression`, `--collection`)
 - Runtime scenario tests (`tests/FreakyKit.Forge.Integration.Tests/Runtime/`): generated mappers are compiled, loaded, and executed, and their output is asserted — every `docs/patterns.md` recipe, nullable-reference-type variants, and feature combinations
 - `[ForgeIncludes]` attribute for mapping profiles / inheritance — inherit base-type property assignments from other forge classes
 - FKF533–FKF542 diagnostics for `[ForgeIncludes]` validation and merge feedback (not found, not forge, circular, no compatible method, shadowed, missing [Forge], dest member not found, constructor overlap, init-only in update, diamond dedup)
@@ -28,6 +30,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Generated code no longer fails with CS0246 when entities, DTOs, and the forge class are in different namespaces: the generated file carries over the forge file's `using` directives and imports the namespaces of the types it names
+- Expression projections no longer wrap collection members in a null check. EF couldn't translate it, so it fetched every child column client-side and joined the child table twice (N² rows). The imperative method keeps its null check
+- Flattening follows inherited properties (e.g. `City` declared on a base class of `Address`); previously they were silently skipped and the destination stayed empty. The analyzer's flattening check (FKF100/FKF043) matches
+- The analyzer's flattening and nested-forge checks ignore nullable reference annotations, like the generator (no false FKF100/FKF043 for `string? CustomerName`)
+- FKF100/FKF101/FKF107/FKF300 messages show declared member names (`PasswordHash`) instead of lowercased lookup keys (`passwordhash`)
+- Flattening collects every complete candidate path before deciding. FKF530 (ambiguous flattening, an error) used to fire whenever two property names were prefixes of the destination name, even when only one path actually resolved — blocking valid mappings. It now fires only when more than one complete, type-matching path resolves, and names the selected path. Depth overflow alongside a resolving path reports FKF532
+- Flattening skips source properties marked `[ForgeIgnore]` (Both or Source side), which is the documented way to resolve FKF530. Previously it had no effect on flattening
+- FKF527/FKF528 no longer claim that `[ForgeMap]`/`[ForgeIgnore]` on a source member "has no effect" — both take effect there (key rename, `DefaultValue`, exclusion). They now fire only when the type isn't mapped by any forge method, or `Side` names a side the type is never used on
+- FKF530 message no longer says the longest prefix "was selected"; the documented fixes for FKF530 (dotted `[ForgeMap]`, source `[ForgeIgnore]`) didn't work and were replaced with ones that do
 - Nullable reference annotations no longer block matching. With `<Nullable>enable</Nullable>` (the default for new projects), a member declared `Address?` couldn't use a nested forge method taking `Address` (false FKF200), `List<Address?>` elements couldn't be forged, and flattening into a `string?` destination silently left it unmapped. Nested-forge lookup, converter lookup, and flattening now ignore reference `?` annotations
 - The analyzer no longer reports FKF020 on `OnBefore*`/`OnAfter*` hook implementations
 - Hook examples in `docs/patterns.md` and the migration guides showed bodied hooks without a declaration, which doesn't compile (CS0759). They now declare, then implement

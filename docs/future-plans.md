@@ -34,11 +34,11 @@ Each feature is prioritized using an **Impact × Effort** matrix:
 | # | Feature | Priority | Impact | Effort | Notes |
 |---|---------|----------|--------|--------|-------|
 | 10 | Generic forge methods | P3 | High | High | Type parameter support |
-| 19 | dotnet new template | P3 | Medium | Medium | `dotnet new forge-mapper` scaffold |
-| 20 | EF Core integration sample | P3 | Medium | Medium | Full API → EF Core → DTO pipeline sample project |
+| 26 | Fully qualified type names in generated code | P2 | Medium | Medium | Short names + copied usings break on same-named types in different namespaces |
+| 27 | Flattening follow-ups | P3 | Low | Low | Silent skip on self-referential paths; FKF531 level count; FKF106 alongside FKF530 |
 | 25 | Shared member-matching model | P2 | High | High | Generator and analyzer each re-implement matching; analyzer-owned diagnostics can drift from generated output |
 
-> **Completed (removed from backlog):** #6 Polymorphic mapping, #8 Mapping profiles/inheritance (`[ForgeIncludes]`, FKF533–542), #11 CHANGELOG.md, #12 NuGet discoverability, #13 GitHub issue templates, #14 Code coverage CI, #15 Roslyn code fix providers (FKF003, FKF004, FKF002, FKF300), #17 Migration guides (AutoMapper, Mapperly, Mapster, Facet), #18 Project config files (global.json + .editorconfig), #15a Code fix providers (FKF109, FKF112, FKF525, FKF526), #16 Expand samples project (6 new samples: dictionary, projection, strict, ForgeUses, conditional, ShareReference), Orphaned attributes validation (FKF527/FKF528 now inspect forge method signatures), #21 .NET 10 benchmarks (core + 8 real-world scenarios, multi-TFM), #22 Eliminate silent skips (FKF021, FKF113, FKF204, FKF514, FKF543, FKF544, FKF808, nested FKF506), #23 Analyzer accessor-accessibility parity (FKF107/FKF108), #24 Nested forge classes in `[ForgeUses]`/`[ForgeIncludes]`
+> **Completed (removed from backlog):** #6 Polymorphic mapping, #8 Mapping profiles/inheritance (`[ForgeIncludes]`, FKF533–542), #11 CHANGELOG.md, #12 NuGet discoverability, #13 GitHub issue templates, #14 Code coverage CI, #15 Roslyn code fix providers (FKF003, FKF004, FKF002, FKF300), #17 Migration guides (AutoMapper, Mapperly, Mapster, Facet), #18 Project config files (global.json + .editorconfig), #15a Code fix providers (FKF109, FKF112, FKF525, FKF526), #16 Expand samples project (6 new samples: dictionary, projection, strict, ForgeUses, conditional, ShareReference), Orphaned attributes validation (FKF527/FKF528 now inspect forge method signatures), #21 .NET 10 benchmarks (core + 8 real-world scenarios, multi-TFM), #22 Eliminate silent skips (FKF021, FKF113, FKF204, FKF514, FKF543, FKF544, FKF808, nested FKF506), #23 Analyzer accessor-accessibility parity (FKF107/FKF108), #24 Nested forge classes in `[ForgeUses]`/`[ForgeIncludes]`, #19 `dotnet new forge-mapper` template, exhaustive flattening candidate collection, #20 EF Core integration sample
 
 ---
 
@@ -122,6 +122,48 @@ High. Enables generic mapping scenarios with zero boilerplate for wrapper types 
 
 Correctness bugs and usability improvements identified through code audit. Organized by subsystem.
 
+### 26. Fully Qualified Type Names in Generated Code — `P2`
+
+**Type:** Fix — Code Generation
+
+**Why**
+
+Generated code names types by their short name (`new PersonDto()`, `ToDto(Person source)`). The generator now copies the forge file's usings and imports the namespace of every type it names, which covers the usual layout (entities, DTOs, and mappers in different namespaces). It still fails when two types the generated code names share a short name in different namespaces (`Shop.Data.Order` and `Shop.Dtos.Order`) — the short name is ambiguous (CS0104) even though the user's own code may disambiguate with an alias.
+
+**Design**
+
+Emit `global::`-qualified names (`SymbolDisplayFormat.FullyQualifiedFormat`) everywhere the generated code names a type: method signatures, constructions, casts, collection fallbacks, inlined expression bodies, extension methods. Store the qualified name in the models next to (or instead of) the short name.
+
+**Complexity**
+
+Medium. Mechanical, but touches most codegen paths and changes the text of generated code, so many substring tests and every snapshot need updating.
+
+**Files to Modify**
+
+- `src/FreakyKit.Forge.Generator/ForgeGenerator.cs` and models — qualified names in codegen
+- Generator tests and snapshots
+
+---
+
+### 27. Flattening Follow-Ups — `P3`
+
+**Type:** Fix — Diagnostics / Edge Cases
+
+**Why**
+
+Found while reworking flattening candidate collection:
+- **Silent skip on self-referential paths.** The cycle guard skips any path through the same type twice without a diagnostic, so `ParentParentName` over `Node.Parent.Parent.Name` maps nothing. The guard isn't needed for termination (the remaining key shrinks at every step) — remove it or report the skip.
+- **FKF531 level count.** The message reports one more level than the docs describe (says "4 levels" for `Address.Coords.Point.Code`; docs say 3).
+- **FKF106 alongside FKF530.** FKF106 ("mapped via flattening") is emitted even when FKF530 blocks generation.
+- **`?? default!` on non-nullable strings** in flattened expressions still yields null; it's a no-op.
+
+**Files to Modify**
+
+- `src/FreakyKit.Forge.Generator/ForgeGenerator.cs` — `CollectFlatteningCandidates`, flattening caller block
+- `tests/FreakyKit.Forge.Generator.Tests/FlatteningGeneratorTests.cs`
+
+---
+
 ### 25. Shared Member-Matching Model — `P2`
 
 **Type:** Fix — Architecture / Consistency
@@ -149,91 +191,3 @@ High. Removes the whole class of "the diagnostic says X but the generated code d
 - `src/FreakyKit.Forge.Analyzers/ForgeAnalyzer.cs` — `CollectMembers`, `AnalyzeMemberMatching`, `CanFlatten` replaced by matcher calls
 
 ---
-
-### Exhaustive Flattening Candidate Collection
-
-**Type:** Fix — Algorithm Enhancement
-
-**Why**
-
-`TryResolveFlattenedMappingRecursive` detects ambiguity (FKF530 fires when multiple prefix matches exist), but resolution is still greedy first-match: the `foreach` loop returns immediately on the first successful recursive resolution without comparing against other valid paths. If two paths both resolve successfully, only the first (longest prefix) is used and the second is never attempted.
-
-**Design**
-
-Refactor to collect ALL valid flattened candidates up to `MaxFlatteningDepth`, then apply a selection strategy:
-1. Filter to longest-prefix matches
-2. If multiple candidates remain at the same depth, emit FKF530 (ambiguous flattening) per the existing handler
-3. If `depth > MaxFlatteningDepth`, propagate an explicit depth-overflow result so the caller can emit FKF532 instead of falling through to FKF100
-
-**Complexity**
-
-High. Requires restructuring the recursion to accumulate rather than return-early, then post-processing the results.
-
-**Impact**
-
-Low-Medium. Closes a gap where ambiguities go undetected and depth limits are silently ignored. Mostly affects edge cases in deeply-nested or ambiguous source structures.
-
-**Files to Modify**
-
-- `src/FreakyKit.Forge.Generator/ForgeGenerator.cs` — TryResolveFlattenedMappingRecursive, TryResolveFlattenedMapping
-
-**Suggested Approach**
-
-1. Change `TryResolveFlattenedMappingRecursive` to return a list of `FlatteningResult` candidates instead of the first match
-2. Accumulate all matches at all depths up to `MaxFlatteningDepth`
-3. In `TryResolveFlattenedMapping`, post-process the list to select longest matches
-4. If `depth == MaxFlatteningDepth + 1`, include a sentinel `result.IsDepthOverflow = true`
-5. Invoke existing FKF530 logic when multiple candidates remain; invoke FKF532 logic when depth overflow is detected
-6. Add tests covering ambiguous flattening and depth-limit scenarios
-
----
-
-## Adoption & Project Health
-
-Items focused on discoverability, trust signals, and developer experience — the things that determine whether a new user evaluates Forge or closes the tab.
-
-### 19. dotnet new Template — `P3`
-
-**Type:** Feature — Tooling
-
-**Why**
-
-`dotnet new forge-mapper` would scaffold a forge class with the right usings and attributes. This is a low-barrier entry point that shows up in `dotnet new list` searches, improving discoverability.
-
-**Complexity**
-
-Medium. Requires a template package with `.template.config/template.json`, testing, and a separate NuGet package.
-
-**Impact**
-
-Medium. Nice to have for discoverability; not a blocker for adoption.
-
-**Files to Modify**
-
-- `templates/FreakyKit.Forge.Templates/` — New template project
-- NuGet packaging for the template
-
----
-
-### 20. EF Core Integration Sample — `P3`
-
-**Type:** Documentation
-
-**Why**
-
-Expression projections are one of Forge's strongest features but are undersold. A dedicated sample showing a full API controller → EF Core → DTO pipeline with `IQueryable` projections that avoid N+1 queries would demonstrate real-world value that toy examples can't.
-
-**Complexity**
-
-Medium. Requires a small ASP.NET Core project with EF Core, Sqlite, a couple of entities, and API endpoints.
-
-**Impact**
-
-Medium. Could be the basis for a blog post or conference talk demo.
-
-**Files to Modify**
-
-- `samples/FreakyKit.Forge.Samples.EFCore/` — New sample project (ASP.NET Core Minimal API + EF Core + Sqlite)
-
-
-

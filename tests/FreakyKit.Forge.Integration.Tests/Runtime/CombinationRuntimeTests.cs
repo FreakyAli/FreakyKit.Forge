@@ -463,4 +463,38 @@ public sealed class CombinationRuntimeTests : RuntimeScenarioTestBase
             """);
         Assert.Equal("Turku", result);
     }
+
+    [Fact]
+    public void Flattening_ThroughInheritedProperties()
+    {
+        var result = RunScenario("""
+            using FreakyKit.Forge;
+            namespace S
+            {
+                public class AddressBase { public string City { get; set; } = ""; }
+                public class Address : AddressBase { public string Zip { get; set; } = ""; }
+                public class EntityBase { public Address Address { get; set; } = new(); }
+                public class Customer : EntityBase { }
+                public class CustomerDto { public string AddressCity { get; set; } = ""; public string AddressZip { get; set; } = ""; }
+
+                [Forge]
+                public static partial class Forges
+                {
+                    [ForgeMethod(AllowFlattening = true)]
+                    public static partial CustomerDto ToDto(Customer source);
+                }
+
+                public static class Scenario
+                {
+                    public static string Run()
+                    {
+                        var c = new Customer(); c.Address.City = "Oslo"; c.Address.Zip = "0150";
+                        var dto = Forges.ToDto(c);
+                        return $"{dto.AddressCity}|{dto.AddressZip}";
+                    }
+                }
+            }
+            """);
+        Assert.Equal("Oslo|0150", result);
+    }
 }

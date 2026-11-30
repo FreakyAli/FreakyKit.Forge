@@ -97,6 +97,8 @@ Add one package:
 
 `Generator` writes your mapping bodies at compile time and brings `FreakyKit.Forge.Analyzers` (104 build-time diagnostics plus code fixes) and the core `FreakyKit.Forge` attributes with it — you never add those separately.
 
+Prefer to start from a template? `dotnet new install FreakyKit.Forge.Templates`, then `dotnet new forge-mapper -n Person --source Person --destination PersonDto` (add `--update`, `--expression`, or `--collection` for those methods).
+
 > **1.5.0 and earlier:** the analyzer is not included yet — also add `<PackageReference Include="FreakyKit.Forge.Analyzers" Version="1.5.0" />`. Several "this member was skipped" diagnostics (FKF100, FKF107, FKF300, …) come only from the analyzer.
 
 See the [full installation guide](docs/installation.md) for lightweight setups, the optional conventions package, local development without NuGet, and custom Roslyn tooling.
@@ -144,7 +146,7 @@ For the complete Forge glossary with examples, see the [Key Terms section in att
 - **Circular forge detection** — detects and reports circular dependencies in nested forge methods at compile time
 - **Top-level collection projection** — declare a `List<Dest> ToList(List<Source> source)` method and the generator produces the LINQ projection automatically
 - **Top-level dictionary projection** — declare a `Dictionary<string, Dest> ToDict(Dictionary<string, Source> source)` method and the generator produces an efficient `foreach`-based conversion
-- **EF Core / IQueryable projection expressions** — add `GenerateExpression = true` and the generator emits a static `Expression<Func<TSource, TDest>>` property alongside the partial method, usable directly in `IQueryable.Select(...)`. Requires EF Core 8+. See [docs/projections.md](docs/projections.md).
+- **EF Core / IQueryable projection expressions** — add `GenerateExpression = true` and the generator emits a static `Expression<Func<TSource, TDest>>` property alongside the partial method, usable directly in `IQueryable.Select(...)`. Requires EF Core 8+. See [docs/projections.md](docs/projections.md) and the runnable [EF Core sample](samples/FreakyKit.Forge.Samples.EFCore).
 - **Reference semantics control** — same-type mutable collections are deep-copied by default (so the DTO owns an independent list/dictionary instance). Opt out with `[ForgeMethod(ShareReference = true)]` for hot paths, or override per-member with `[ForgeMap(ShareReference = ...)]`. See [Reference semantics](docs/attributes.md#reference-semantics-for-same-type-collections).
 - **Field support** — opt-in to include fields in member discovery
 - **Private method support** — opt-in to include private forge methods
@@ -222,6 +224,7 @@ The meaningful comparison is against reflection-based mappers — see [docs/benc
 | [**FreakyKit.Forge.Analyzers**](https://www.nuget.org/packages/FreakyKit.Forge.Analyzers) | ✅ Included | ![NuGet Downloads](https://img.shields.io/nuget/dt/FreakyKit.Forge.Analyzers?style=flat-square) | Roslyn analyzer + code fixes — 104 build-time diagnostics. Comes with Generator (add it yourself on 1.5.0 and earlier) |
 | [**FreakyKit.Forge**](https://www.nuget.org/packages/FreakyKit.Forge) | ⛔ Never directly | ![NuGet Downloads](https://img.shields.io/nuget/dt/FreakyKit.Forge?style=flat-square) | Core attributes and enums — pulled in automatically by Generator |
 | [**FreakyKit.Forge.Conventions**](https://www.nuget.org/packages/FreakyKit.Forge.Conventions) | 🔧 Optional | ![NuGet Downloads](https://img.shields.io/nuget/dt/FreakyKit.Forge.Conventions?style=flat-square) | Naming helpers — `ForgeConventions.ForgeClassName("Person")` → `"PersonForges"` |
+| [**FreakyKit.Forge.Templates**](https://www.nuget.org/packages/FreakyKit.Forge.Templates) | 🔧 Optional | ![NuGet Downloads](https://img.shields.io/nuget/dt/FreakyKit.Forge.Templates?style=flat-square) | `dotnet new forge-mapper` — scaffolds a `[Forge]` mapper class |
 | [**FreakyKit.Forge.Diagnostics**](https://www.nuget.org/packages/FreakyKit.Forge.Diagnostics) | 🔧 Advanced | ![NuGet Downloads](https://img.shields.io/nuget/dt/FreakyKit.Forge.Diagnostics?style=flat-square) | Shared diagnostic descriptors — only if you're building custom Roslyn tooling on top of Forge |
 
 ## How It Works
@@ -805,9 +808,9 @@ See [docs/diagnostics.md](docs/diagnostics.md) for the full diagnostics referenc
 | FKF524 | Error | `[ForgeUses]` requires `[Forge]` on the same class |
 | FKF525 | Error | `[ForgeMethod]` used without `[Forge]` class |
 | FKF526 | Error | `[ForgeConverter]` used without `[Forge]` class |
-| FKF527 | Warning | `[ForgeMap]` on source-type member |
-| FKF528 | Warning | `[ForgeIgnore]` on source-type member |
-| FKF530 | Error | Ambiguous flattening auto-resolved |
+| FKF527 | Warning | `[ForgeMap]` has no effect (type not mapped by any forge method) |
+| FKF528 | Warning | `[ForgeIgnore]` has no effect (type not mapped, or `Side` never used) |
+| FKF530 | Error | Ambiguous flattening (more than one source path resolves) |
 | FKF531 | Info | Deep flattening detected |
 | FKF532 | Error | Flattening nesting depth limit exceeded |
 | FKF533 | Error | Included profile forge class not found |
@@ -846,10 +849,13 @@ src/
   FreakyKit.Forge.Diagnostics/  # Shared diagnostic descriptors (NuGet: FreakyKit.Forge.Diagnostics)
   FreakyKit.Forge.Conventions/  # Optional naming conventions (NuGet: FreakyKit.Forge.Conventions)
 tests/
-  FreakyKit.Forge.Analyzers.Tests/   # 201 tests
-  FreakyKit.Forge.Generator.Tests/   # 489 tests
-  FreakyKit.Forge.Integration.Tests/ # 97 tests — incl. Runtime/: generated mappers compiled, loaded, and executed
-  FreakyKit.Forge.EFCore.Tests/      # 8 tests — projection expressions verified against real EF Core 8 + Sqlite
+  FreakyKit.Forge.Analyzers.Tests/   # 203 tests
+  FreakyKit.Forge.Generator.Tests/   # 510 tests
+  FreakyKit.Forge.Integration.Tests/ # 105 tests — incl. Runtime/: generated mappers compiled, loaded, and executed
+  FreakyKit.Forge.EFCore.Tests/      # 9 tests — projection expressions verified against real EF Core 8 + Sqlite
+samples/
+  FreakyKit.Forge.Samples/           # console samples for each feature
+  FreakyKit.Forge.Samples.EFCore/    # ASP.NET Core + EF Core 8 API using projection expressions end to end
 ```
 
 ## Changelog

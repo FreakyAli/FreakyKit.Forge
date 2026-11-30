@@ -15,6 +15,10 @@ Error-severity diagnostics block generation entirely for the affected forge clas
 
 The generator and the analyzer never report the same diagnostic. The generator owns the diagnostics it must evaluate to decide whether (and what) to generate — shape/overload errors, type mismatches, construction errors, polymorphic validation, and the generation-time info/warnings (see [analyzer.md](analyzer.md#diagnostic-ownership) for the list). The analyzer owns declaration-level checks the generator never sees, such as orphan bodied partials (FKF020), explicit-mode and private-method filtering, and unmatched members (FKF100/FKF101).
 
+### Usings in generated code
+
+The generated file refers to types by their short names (`new PersonDto()`), so it needs the same namespaces in scope as your code. It carries over the `using` directives from the file(s) declaring the forge class — file-level ones at the top, namespace-level ones inside the generated namespace block — and adds a `using` for the namespace of every type the generated code names (forge method parameter/return types, their type arguments, and their members' types). Entities, DTOs, and mappers can live in different namespaces without extra setup. The one case this doesn't cover is two referenced types with the same short name in different namespaces.
+
 ### Incremental caching
 
 The extraction step produces a value-equatable result per forge class: the generation model plus its diagnostics, stored as `DiagnosticInfo` (descriptor, syntax tree + span, and pre-formatted string arguments) rather than `Diagnostic`. The incremental driver compares each result with the previous run and skips code generation when nothing changed, so an edit that doesn't affect a forge class — or the types it maps — doesn't regenerate it. Pipeline values never hold a `Compilation`, `ISymbol`, `SemanticModel`, or `SyntaxNode`; `IncrementalCachingTests` enforces both properties. When adding a field to a model, include it in that model's `Equals`/`GetHashCode`.

@@ -77,9 +77,9 @@ FKF523 | FreakyKit.Forge.Nested | Warning | Nested forge method shadowed by incl
 FKF524 | FreakyKit.Forge.Nested | Error | ForgeUses requires Forge attribute
 FKF525 | FreakyKit.Forge.Nested | Error | ForgeMethod without Forge class
 FKF526 | FreakyKit.Forge.Nested | Error | ForgeConverter without Forge class
-FKF527 | FreakyKit.Forge.MemberMatching | Warning | ForgeMap on source type member
-FKF528 | FreakyKit.Forge.MemberMatching | Warning | ForgeIgnore on source type member
-FKF530 | FreakyKit.Forge.MemberMatching | Error | Ambiguous flattening auto-resolved
+FKF527 | FreakyKit.Forge.MemberMatching | Warning | ForgeMap has no effect
+FKF528 | FreakyKit.Forge.MemberMatching | Warning | ForgeIgnore has no effect
+FKF530 | FreakyKit.Forge.MemberMatching | Error | Ambiguous flattening
 FKF531 | FreakyKit.Forge.MemberMatching | Info | Deep flattening detected
 FKF532 | FreakyKit.Forge.MemberMatching | Error | Flattening nesting depth limit exceeded
 FKF533 | FreakyKit.Forge.Includes | Error | Included profile forge class not found

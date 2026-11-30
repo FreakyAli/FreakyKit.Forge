@@ -53,6 +53,25 @@ dotnet_diagnostic.FKF101.severity = none
 
 ---
 
+## Optional: scaffold mappers with `dotnet new`
+
+```bash
+dotnet new install FreakyKit.Forge.Templates
+dotnet new forge-mapper -n Person --source Person --destination PersonDto
+```
+
+Creates `PersonForges.cs` — a `[Forge]` class with `ToPersonDto(Person source)` in your project's root namespace. Options:
+
+| Option | Adds |
+|---|---|
+| `--update` | `UpdatePersonDto(Person source, PersonDto destination)` — copies onto an existing object |
+| `--expression` | `GenerateExpression = true`, so you also get `ToPersonDtoExpression` for `IQueryable.Select` |
+| `--collection` | `ToPersonDtoList(List<Person> source)` |
+
+The template only writes the declarations; `FreakyKit.Forge.Generator` still needs to be referenced by the project.
+
+---
+
 ## Optional: naming conventions
 
 The conventions package provides advisory helpers for naming forge classes and methods:

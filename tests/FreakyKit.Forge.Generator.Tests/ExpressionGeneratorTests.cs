@@ -846,8 +846,11 @@ public sealed class ExpressionGeneratorTests : GeneratorTestBase
         Assert.Contains(".Select(x => new ItemDto", generated);
         Assert.Contains("Name = x.Name", generated);
         Assert.Contains("Stock = x.Stock", generated);
-        // Outer null guard on the collection itself
-        Assert.Contains("source.Items == null ? null :", generated);
+        // No null guard on the collection in the expression: EF can't translate `collection == null`
+        // and would load the child table client-side and join it twice. (The imperative method keeps it.)
+        var expression = generated.Substring(generated.IndexOf("MapExpression"));
+        Assert.DoesNotContain("source.Items == null", expression);
+        Assert.Contains("Items = source.Items.Select(x => new ItemDto", expression);
         // No Invoke anywhere — EF can't translate Invoke
         Assert.DoesNotContain("Invoke", generated);
     }
