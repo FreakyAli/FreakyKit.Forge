@@ -584,7 +584,7 @@ public sealed class NewMemberDiagnosticsTests : AnalyzerTestBase
                 }
             }
             """;
-        AssertContainsDiagnostic(source, "FKF041");
+        AssertToolchainContainsDiagnostic(source, "FKF041");
     }
 
     [Fact]

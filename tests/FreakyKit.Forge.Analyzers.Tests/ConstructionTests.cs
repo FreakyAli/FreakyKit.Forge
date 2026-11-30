@@ -31,7 +31,7 @@ public sealed class ConstructionTests : AnalyzerTestBase
                 }
             }
             """;
-        AssertContainsDiagnostic(source, "FKF500");
+        AssertToolchainContainsDiagnostic(source, "FKF500");
     }
 
     [Fact]
@@ -77,7 +77,7 @@ public sealed class ConstructionTests : AnalyzerTestBase
                 }
             }
             """;
-        AssertContainsDiagnostic(source, "FKF501");
+        AssertToolchainContainsDiagnostic(source, "FKF501");
     }
 
     [Fact]
@@ -123,7 +123,7 @@ public sealed class ConstructionTests : AnalyzerTestBase
                 }
             }
             """;
-        AssertContainsDiagnostic(source, "FKF502");
+        AssertToolchainContainsDiagnostic(source, "FKF502");
     }
 
     [Fact]
@@ -166,6 +166,6 @@ public sealed class ConstructionTests : AnalyzerTestBase
                 }
             }
             """;
-        AssertContainsDiagnostic(source, "FKF502");
+        AssertToolchainContainsDiagnostic(source, "FKF502");
     }
 }

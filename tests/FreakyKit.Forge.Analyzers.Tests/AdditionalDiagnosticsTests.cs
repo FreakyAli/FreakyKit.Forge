@@ -503,7 +503,7 @@ public sealed class AdditionalDiagnosticsTests : AnalyzerTestBase
 
         // [ForgeMap("NonExistent")] points to a source member that doesn't exist,
         // so the constructor param can't be satisfied — FKF501 expected
-        AssertContainsDiagnostic(source, "FKF501");
+        AssertToolchainContainsDiagnostic(source, "FKF501");
     }
 
     [Fact]

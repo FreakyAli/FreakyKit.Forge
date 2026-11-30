@@ -37,6 +37,13 @@
 
     <!-- Core attributes: creates a NuGet dependency so consumers get the attributes -->
     <ProjectReference Include="..\FreakyKit.Forge\FreakyKit.Forge.csproj" />
+
+    <!-- Analyzers: NuGet dependency (not compiled against) so installing the generator alone also
+         brings the analyzer + code fixes. Several diagnostics (FKF002, FKF010, FKF100, FKF107, FKF300)
+         are reported only by the analyzer; without it those skips would be silent.
+         PrivateAssets="none" keeps the analyzer assets flowing to consumers (the default excludes them). -->
+    <ProjectReference Include="..\FreakyKit.Forge.Analyzers\FreakyKit.Forge.Analyzers.csproj"
+                      PrivateAssets="none" />
   </ItemGroup>
 
   <!-- Pack generator + diagnostics DLLs into analyzers/dotnet/cs/ -->

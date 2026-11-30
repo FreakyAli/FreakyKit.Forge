@@ -25,7 +25,7 @@ public sealed class TypeSafetyAndNestedTests : AnalyzerTestBase
                 }
             }
             """;
-        AssertContainsDiagnostic(source, "FKF200");
+        AssertToolchainContainsDiagnostic(source, "FKF200");
     }
 
     [Fact]
@@ -107,8 +107,8 @@ public sealed class TypeSafetyAndNestedTests : AnalyzerTestBase
                 }
             }
             """;
-        AssertContainsDiagnostic(source, "FKF200");
-        AssertNotContainsDiagnostic(source, "FKF300");
+        AssertToolchainContainsDiagnostic(source, "FKF200");
+        AssertToolchainNotContainsDiagnostic(source, "FKF300");
     }
 
 }

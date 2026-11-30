@@ -25,7 +25,7 @@ public sealed class PolymorphicAnalyzerTests : AnalyzerTestBase
             }
             """;
 
-        AssertContainsDiagnostic(source, "FKF800");
+        AssertToolchainContainsDiagnostic(source, "FKF800");
     }
 
     [Fact]
@@ -52,7 +52,7 @@ public sealed class PolymorphicAnalyzerTests : AnalyzerTestBase
             }
             """;
 
-        AssertContainsDiagnostic(source, "FKF801");
+        AssertToolchainContainsDiagnostic(source, "FKF801");
     }
 
     [Fact]
@@ -78,7 +78,7 @@ public sealed class PolymorphicAnalyzerTests : AnalyzerTestBase
             }
             """;
 
-        AssertContainsDiagnostic(source, "FKF802");
+        AssertToolchainContainsDiagnostic(source, "FKF802");
     }
 
     [Fact]
@@ -107,7 +107,7 @@ public sealed class PolymorphicAnalyzerTests : AnalyzerTestBase
             }
             """;
 
-        AssertContainsDiagnostic(source, "FKF803");
+        AssertToolchainContainsDiagnostic(source, "FKF803");
     }
 
     [Fact]
@@ -135,7 +135,7 @@ public sealed class PolymorphicAnalyzerTests : AnalyzerTestBase
             }
             """;
 
-        AssertContainsDiagnostic(source, "FKF804");
+        AssertToolchainContainsDiagnostic(source, "FKF804");
     }
 
     [Fact]
@@ -163,7 +163,7 @@ public sealed class PolymorphicAnalyzerTests : AnalyzerTestBase
             }
             """;
 
-        AssertContainsDiagnostic(source, "FKF805");
+        AssertToolchainContainsDiagnostic(source, "FKF805");
     }
 
     [Fact]
@@ -192,7 +192,7 @@ public sealed class PolymorphicAnalyzerTests : AnalyzerTestBase
             }
             """;
 
-        AssertContainsDiagnostic(source, "FKF806");
+        AssertToolchainContainsDiagnostic(source, "FKF806");
     }
 
     [Fact]

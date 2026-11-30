@@ -36,9 +36,9 @@ Each feature is prioritized using an **Impact × Effort** matrix:
 | 10 | Generic forge methods | P3 | High | High | Type parameter support |
 | 19 | dotnet new template | P3 | Medium | Medium | `dotnet new forge-mapper` scaffold |
 | 20 | EF Core integration sample | P3 | Medium | Medium | Full API → EF Core → DTO pipeline sample project |
-| 24 | Nested forge classes in `[ForgeUses]`/`[ForgeIncludes]` | P1 | Medium | Medium | Nested class reported as not found (FKF520/FKF533) |
+| 25 | Shared member-matching model | P2 | High | High | Generator and analyzer each re-implement matching; analyzer-owned diagnostics can drift from generated output |
 
-> **Completed (removed from backlog):** #6 Polymorphic mapping, #8 Mapping profiles/inheritance (`[ForgeIncludes]`, FKF533–542), #11 CHANGELOG.md, #12 NuGet discoverability, #13 GitHub issue templates, #14 Code coverage CI, #15 Roslyn code fix providers (FKF003, FKF004, FKF002, FKF300), #17 Migration guides (AutoMapper, Mapperly, Mapster, Facet), #18 Project config files (global.json + .editorconfig), #15a Code fix providers (FKF109, FKF112, FKF525, FKF526), #16 Expand samples project (6 new samples: dictionary, projection, strict, ForgeUses, conditional, ShareReference), Orphaned attributes validation (FKF527/FKF528 now inspect forge method signatures), #21 .NET 10 benchmarks (core + 8 real-world scenarios, multi-TFM), #22 Eliminate silent skips (FKF021, FKF113, FKF204, FKF514, FKF543, FKF544, FKF808, nested FKF506), #23 Analyzer accessor-accessibility parity (FKF107/FKF108)
+> **Completed (removed from backlog):** #6 Polymorphic mapping, #8 Mapping profiles/inheritance (`[ForgeIncludes]`, FKF533–542), #11 CHANGELOG.md, #12 NuGet discoverability, #13 GitHub issue templates, #14 Code coverage CI, #15 Roslyn code fix providers (FKF003, FKF004, FKF002, FKF300), #17 Migration guides (AutoMapper, Mapperly, Mapster, Facet), #18 Project config files (global.json + .editorconfig), #15a Code fix providers (FKF109, FKF112, FKF525, FKF526), #16 Expand samples project (6 new samples: dictionary, projection, strict, ForgeUses, conditional, ShareReference), Orphaned attributes validation (FKF527/FKF528 now inspect forge method signatures), #21 .NET 10 benchmarks (core + 8 real-world scenarios, multi-TFM), #22 Eliminate silent skips (FKF021, FKF113, FKF204, FKF514, FKF543, FKF544, FKF808, nested FKF506), #23 Analyzer accessor-accessibility parity (FKF107/FKF108), #24 Nested forge classes in `[ForgeUses]`/`[ForgeIncludes]`
 
 ---
 
@@ -122,30 +122,31 @@ High. Enables generic mapping scenarios with zero boilerplate for wrapper types 
 
 Correctness bugs and usability improvements identified through code audit. Organized by subsystem.
 
-### 24. Nested Forge Classes in `[ForgeUses]` / `[ForgeIncludes]` — `P1`
+### 25. Shared Member-Matching Model — `P2`
 
-**Type:** Fix — Type Resolution
+**Type:** Fix — Architecture / Consistency
 
 **Why**
 
-A forge class declared inside another class cannot be referenced from `[ForgeUses]` or `[ForgeIncludes]`. `[ForgeUses(typeof(Outer.InnerForges))]` fails with FKF520 "Included forge class 'Ns.Outer.InnerForges' not found" (FKF533 for `[ForgeIncludes]`), even though the class exists and has `[Forge]`. The cause: `ExtractAndValidateForgeClassReferences` stores `ToDisplayString()` (`Ns.Outer.InnerForges`) and resolves it with `Compilation.GetTypeByMetadataName`, which needs the metadata name (`Ns.Outer+InnerForges`). The same display-name → metadata-name lookup is repeated in roughly ten places (nested forge discovery, condition methods, polymorphic candidates, profile merging, circular detection). Generic forge classes would hit the same problem (`` Name`1 ``).
+The generator and the analyzer each implement member discovery and matching (accessibility, read-only detection, flattening, nested-forge lookup, constructor selection). Diagnostic ownership is now single-owner (`ForgeAnalyzer.GeneratorOwnedIds`, enforced by the analyzer test base), so users no longer see duplicates — but analyzer-owned diagnostics are still computed by the analyzer's own copy of the rules. When the copies disagree, an analyzer diagnostic can contradict the generated code. Examples found so far: setter accessibility (fixed), FKF041 init-only handling (fixed), enum → string treated as FKF200 (fixed by ownership). Flattening is a known remaining risk: the analyzer's `CanFlatten` is a simplified version of the generator's recursive resolver, so FKF100 can disagree with what was generated.
 
 **Design**
 
-Carry symbols (or metadata names) instead of display strings through the included-class lists. Keep `ToDisplayString()` / fully-qualified format only for generated code and diagnostic messages. Either pass `INamedTypeSymbol` lists, or build a metadata name with a helper (containing types joined by `+`, plus namespace) and use it for every `GetTypeByMetadataName` call.
+Move member collection and matching into a shared, Roslyn-only library (or a shared source-included file) used by both the generator and the analyzer. The matcher returns a per-member decision record (mapped / flattened / skipped + reason). The generator turns decisions into code; the analyzer turns skip decisions into its diagnostics. Decisions come from one implementation, so they can't disagree.
 
 **Complexity**
 
-Medium. Mechanical, but touches every `GetTypeByMetadataName` call site and the circular-include detectors.
+High. Touches most of the analyzer and the generator's extraction phase. Do it incrementally: member collection first, then matching, then flattening.
 
 **Impact**
 
-Medium. Nested forge classes are a supported shape (the generator emits containing-type chains for them), so this is a blocker for anyone organizing mappers that way.
+High. Removes the whole class of "the diagnostic says X but the generated code does Y" bugs.
 
 **Files to Modify**
 
-- `src/FreakyKit.Forge.Generator/ForgeGenerator.cs` — `ExtractAndValidateForgeClassReferences`, every `GetTypeByMetadataName` call, circular-include detectors
-- `tests/FreakyKit.Forge.Generator.Tests/` — nested forge class via `[ForgeUses]` (nested forging, condition method resolution, polymorphic target) and via `[ForgeIncludes]`
+- New shared matcher (e.g. `src/FreakyKit.Forge.Matching/` source-included into both, since analyzers can't easily share runtime dependencies)
+- `src/FreakyKit.Forge.Generator/ForgeGenerator.cs` — extraction uses the matcher
+- `src/FreakyKit.Forge.Analyzers/ForgeAnalyzer.cs` — `CollectMembers`, `AnalyzeMemberMatching`, `CanFlatten` replaced by matcher calls
 
 ---
 

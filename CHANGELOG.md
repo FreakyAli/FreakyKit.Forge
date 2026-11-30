@@ -21,8 +21,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Project config: `global.json` (SDK 9.0.x) and `.editorconfig`
 - .NET 10 benchmarks: core synthetic (10 scenarios) and real-world (8 scenarios) with multi-TFM `net8.0;net10.0`
 
+### Changed
+
+- `FreakyKit.Forge.Generator` now depends on `FreakyKit.Forge.Analyzers`, so a single `PackageReference` installs the generator, analyzer, and code fixes. Projects that already reference both packages keep working (the analyzer is loaded once). Several "member skipped" diagnostics are analyzer-only, so generator-only installs previously lost them
+
 ### Fixed
 
+- 20 diagnostics (FKF020, FKF030, FKF040, FKF041, FKF105, FKF200, FKF201, FKF203, FKF400, FKF401, FKF500–FKF502, FKF800–FKF806) were reported by both the analyzer and the generator, so users saw each twice. Each now has a single owner (FKF020 → analyzer, the rest → generator)
+- The analyzer reported a false FKF200 error for enum → string members, which the generator maps (FKF230). With FKF200 owned by the generator, the false error is gone
+- FKF041 (update destination has no settable members) is now reported when every destination member is init-only; previously the generator produced an update method that assigned nothing
+- Generator output is now cached between edits: the per-class pipeline result has value equality and carries equatable `DiagnosticInfo` instead of `Diagnostic`. Previously every edit regenerated every forge class in the IDE
+- Forge classes nested inside another class can now be referenced from `[ForgeUses]` and `[ForgeIncludes]`. Previously they were reported as not found (FKF520/FKF533) because their display name was looked up as a metadata name
+- `[ForgeConverter]` methods discovered through `[ForgeUses]` are now called with their fully qualified class name; previously the generated call was unqualified and failed to compile (`CS0103`)
 - Analyzer now applies the generator's accessibility rules to accessors: a destination with `private set`/`protected set` (or `internal set` from another assembly) is reported as read-only (FKF107) instead of being treated as mapped, and counts as non-settable for FKF041. Internal getters from another assembly now trigger FKF108. FKF107/FKF108 messages updated to say "accessible to the generated code"
 - Expression projections: a guarded nested-object member (`IgnoreIfNull`, `IgnoreIfDefault`, `Condition`) inside an inlined nested forge method was inlined unconditionally, diverging from the imperative method. It is now excluded with FKF506, matching top-level behavior
 - `IsInitOnlyMember` now walks the inheritance chain — previously, init-only properties inherited from a base type were not detected, causing invalid generated code (`CS8852`)

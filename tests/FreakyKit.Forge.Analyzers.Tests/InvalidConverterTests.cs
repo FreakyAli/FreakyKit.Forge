@@ -157,7 +157,7 @@ public sealed class InvalidConverterTests : AnalyzerTestBase
             }
             """;
 
-        AssertContainsDiagnostic(source, "FKF221");
-        AssertContainsDiagnostic(source, "FKF200");
+        AssertToolchainContainsDiagnostic(source, "FKF221");
+        AssertToolchainContainsDiagnostic(source, "FKF200");
     }
 }

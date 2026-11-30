@@ -60,7 +60,7 @@ No registration, no DI, no startup cost. Declare your mappings; the source gener
 ```xml
 <!-- Add to your .csproj -->
 <PackageReference Include="FreakyKit.Forge.Generator" Version="1.5.0" />
-<PackageReference Include="FreakyKit.Forge.Analyzers" Version="1.5.0" />
+<!-- 1.5.0 and earlier: also add FreakyKit.Forge.Analyzers -->
 ```
 
 ```csharp
@@ -848,7 +848,7 @@ Supports `Dictionary<string, object>` (with casting) and `Dictionary<string, str
 
 Use this checklist when migrating a project from AutoMapper to Forge:
 
-- [ ] **Install packages**: Add `FreakyKit.Forge.Generator` and `FreakyKit.Forge.Analyzers` to your project
+- [ ] **Install packages**: Add `FreakyKit.Forge.Generator` (it brings `FreakyKit.Forge.Analyzers`; on 1.5.0 and earlier add both) to your project
 - [ ] **Remove AutoMapper**: Uninstall `AutoMapper` and `AutoMapper.Extensions.Microsoft.DependencyInjection`
 - [ ] **Remove DI registration**: Delete `builder.Services.AddAutoMapper(...)` calls
 - [ ] **Remove IMapper injection**: Replace constructor-injected `IMapper` with static forge calls

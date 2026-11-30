@@ -27,9 +27,9 @@ public sealed class UpdateMappingTests : AnalyzerTestBase
             """;
 
         // Should have FKF040 (info) but no errors
-        AssertNotContainsDiagnostic(source, "FKF041");
-        AssertContainsDiagnostic(source, "FKF040");
-        AssertDiagnosticSeverity(source, "FKF040", DiagnosticSeverity.Info);
+        AssertToolchainNotContainsDiagnostic(source, "FKF041");
+        AssertToolchainContainsDiagnostic(source, "FKF040");
+        AssertToolchainDiagnosticSeverity(source, "FKF040", DiagnosticSeverity.Info);
     }
 
     [Fact]
@@ -72,6 +72,6 @@ public sealed class UpdateMappingTests : AnalyzerTestBase
             }
             """;
 
-        AssertContainsDiagnostic(source, "FKF200");
+        AssertToolchainContainsDiagnostic(source, "FKF200");
     }
 }

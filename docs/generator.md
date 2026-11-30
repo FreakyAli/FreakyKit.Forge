@@ -11,6 +11,14 @@ The Forge source generator (`FreakyKit.Forge.Generator`) is a Roslyn incremental
 
 Error-severity diagnostics block generation entirely for the affected forge class. No partial output is emitted — it's all or nothing per class.
 
+### Diagnostic ownership
+
+The generator and the analyzer never report the same diagnostic. The generator owns the diagnostics it must evaluate to decide whether (and what) to generate — shape/overload errors, type mismatches, construction errors, polymorphic validation, and the generation-time info/warnings (see [analyzer.md](analyzer.md#diagnostic-ownership) for the list). The analyzer owns declaration-level checks the generator never sees, such as orphan bodied partials (FKF020), explicit-mode and private-method filtering, and unmatched members (FKF100/FKF101).
+
+### Incremental caching
+
+The extraction step produces a value-equatable result per forge class: the generation model plus its diagnostics, stored as `DiagnosticInfo` (descriptor, syntax tree + span, and pre-formatted string arguments) rather than `Diagnostic`. The incremental driver compares each result with the previous run and skips code generation when nothing changed, so an edit that doesn't affect a forge class — or the types it maps — doesn't regenerate it. Pipeline values never hold a `Compilation`, `ISymbol`, `SemanticModel`, or `SyntaxNode`; `IncrementalCachingTests` enforces both properties. When adding a field to a model, include it in that model's `Equals`/`GetHashCode`.
+
 ## Method Shapes
 
 ### Create Method (Standard)

@@ -48,6 +48,6 @@ public sealed class ConverterAnalyzerTests : AnalyzerTestBase
             }
             """;
 
-        AssertContainsDiagnostic(source, "FKF200");
+        AssertToolchainContainsDiagnostic(source, "FKF200");
     }
 }

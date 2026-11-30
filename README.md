@@ -87,16 +87,17 @@ Switching from another mapping library? These guides cover every pattern side by
 
 ## Installation
 
-For most projects, add two packages:
+Add one package:
 
 ```xml
 <ItemGroup>
     <PackageReference Include="FreakyKit.Forge.Generator" Version="1.5.0" />
-    <PackageReference Include="FreakyKit.Forge.Analyzers" Version="1.5.0" />
 </ItemGroup>
 ```
 
-`Generator` writes your mapping bodies at compile time. `Analyzers` gives you 104 build-time diagnostics. Both automatically pull in the core `FreakyKit.Forge` attributes package — you never need to add it separately.
+`Generator` writes your mapping bodies at compile time and brings `FreakyKit.Forge.Analyzers` (104 build-time diagnostics plus code fixes) and the core `FreakyKit.Forge` attributes with it — you never add those separately.
+
+> **1.5.0 and earlier:** the analyzer is not included yet — also add `<PackageReference Include="FreakyKit.Forge.Analyzers" Version="1.5.0" />`. Several "this member was skipped" diagnostics (FKF100, FKF107, FKF300, …) come only from the analyzer.
 
 See the [full installation guide](docs/installation.md) for lightweight setups, the optional conventions package, local development without NuGet, and custom Roslyn tooling.
 
@@ -218,8 +219,8 @@ The meaningful comparison is against reflection-based mappers — see [docs/benc
 | Package | Install? | Downloads | What it does |
 |---------|:--------:|:---------:|--------------|
 | [**FreakyKit.Forge.Generator**](https://www.nuget.org/packages/FreakyKit.Forge.Generator) | ✅ Always | ![NuGet Downloads](https://img.shields.io/nuget/dt/FreakyKit.Forge.Generator?style=flat-square) | Roslyn source generator — writes your mapping method bodies at compile time |
-| [**FreakyKit.Forge.Analyzers**](https://www.nuget.org/packages/FreakyKit.Forge.Analyzers) | ✅ Always | ![NuGet Downloads](https://img.shields.io/nuget/dt/FreakyKit.Forge.Analyzers?style=flat-square) | Roslyn analyzer — 87 build-time diagnostics to catch mistakes before you run |
-| [**FreakyKit.Forge**](https://www.nuget.org/packages/FreakyKit.Forge) | ⛔ Never directly | ![NuGet Downloads](https://img.shields.io/nuget/dt/FreakyKit.Forge?style=flat-square) | Core attributes and enums — pulled in automatically by Generator and Analyzers |
+| [**FreakyKit.Forge.Analyzers**](https://www.nuget.org/packages/FreakyKit.Forge.Analyzers) | ✅ Included | ![NuGet Downloads](https://img.shields.io/nuget/dt/FreakyKit.Forge.Analyzers?style=flat-square) | Roslyn analyzer + code fixes — 104 build-time diagnostics. Comes with Generator (add it yourself on 1.5.0 and earlier) |
+| [**FreakyKit.Forge**](https://www.nuget.org/packages/FreakyKit.Forge) | ⛔ Never directly | ![NuGet Downloads](https://img.shields.io/nuget/dt/FreakyKit.Forge?style=flat-square) | Core attributes and enums — pulled in automatically by Generator |
 | [**FreakyKit.Forge.Conventions**](https://www.nuget.org/packages/FreakyKit.Forge.Conventions) | 🔧 Optional | ![NuGet Downloads](https://img.shields.io/nuget/dt/FreakyKit.Forge.Conventions?style=flat-square) | Naming helpers — `ForgeConventions.ForgeClassName("Person")` → `"PersonForges"` |
 | [**FreakyKit.Forge.Diagnostics**](https://www.nuget.org/packages/FreakyKit.Forge.Diagnostics) | 🔧 Advanced | ![NuGet Downloads](https://img.shields.io/nuget/dt/FreakyKit.Forge.Diagnostics?style=flat-square) | Shared diagnostic descriptors — only if you're building custom Roslyn tooling on top of Forge |
 
@@ -228,7 +229,7 @@ The meaningful comparison is against reflection-based mappers — see [docs/benc
 1. Mark a `static partial class` with `[Forge]`
 2. Declare `static partial` methods that take a source type and return a destination type
 3. The source generator matches members by name (case-insensitive) and generates the mapping body
-4. The analyzer validates your declarations and reports warnings/errors at build time
+4. The generator and the bundled analyzer report warnings/errors at build time — each diagnostic comes from exactly one of them, so you never see duplicates
 
 ## Forge Method Shape
 
@@ -838,8 +839,8 @@ src/
   FreakyKit.Forge.Diagnostics/  # Shared diagnostic descriptors (NuGet: FreakyKit.Forge.Diagnostics)
   FreakyKit.Forge.Conventions/  # Optional naming conventions (NuGet: FreakyKit.Forge.Conventions)
 tests/
-  FreakyKit.Forge.Analyzers.Tests/   # 190 tests
-  FreakyKit.Forge.Generator.Tests/   # 407 tests
+  FreakyKit.Forge.Analyzers.Tests/   # 199 tests
+  FreakyKit.Forge.Generator.Tests/   # 489 tests
   FreakyKit.Forge.Integration.Tests/ # 51 tests
   FreakyKit.Forge.EFCore.Tests/      # 8 tests — projection expressions verified against real EF Core 8 + Sqlite
 ```
@@ -865,14 +866,14 @@ Features planned for future versions — production-grade real-world benchmarks,
   - **Create**: non-void return, 1 parameter → `public static partial Dest ToDto(Source source)`
   - **Update**: void return, 2 parameters → `public static partial void Update(Source source, Dest dest)`
 - Rebuild solution (generator is incremental; clean rebuild if stuck: `dotnet clean && dotnet build`)
-- Verify both Generator and Analyzers NuGet packages are installed
+- Verify `FreakyKit.Forge.Generator` is installed (on 1.5.0 and earlier, also `FreakyKit.Forge.Analyzers`)
 
 ### Analyzer Diagnostics Not Appearing
 
 **Problem**: Expected warnings/errors not shown at compile time.
 
 **Solutions**:
-- Ensure `FreakyKit.Forge.Analyzers` NuGet package is installed
+- The analyzer ships with `FreakyKit.Forge.Generator`; on 1.5.0 and earlier, install `FreakyKit.Forge.Analyzers` separately
 - Rebuild solution to re-run analyzer
 - Check error list window (not just build output)
 - Verify diagnostic codes in [docs/diagnostics.md](docs/diagnostics.md)

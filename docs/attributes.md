@@ -181,7 +181,7 @@ Declares that a forge class uses (includes) methods from other forge classes dur
 
 #### `ForgeClasses` (`params Type[]`)
 
-The forge classes to include for method discovery. Order matters: the first class that has a matching method wins. All included classes must be decorated with `[Forge]`.
+The forge classes to include for method discovery. Order matters: the first class that has a matching method wins. All included classes must be decorated with `[Forge]`. Included classes may be nested inside other classes (`typeof(Mappers.AddressForges)`). Nested forge methods, `[ForgeConverter]` methods, condition methods, and polymorphic targets found in an included class are called with their fully qualified class name.
 
 ```csharp
 [Forge]
@@ -242,6 +242,8 @@ public static partial class PersonForges
 Declares that a forge class inherits property assignments from the specified forge classes. When a forge method maps `DerivedSource → DerivedDto` and an included class has a method mapping `BaseSource → BaseDto` (where `DerivedSource` derives from `BaseSource` and `DerivedDto` derives from `BaseDto`), the included method's property assignments are merged into the derived method. Local assignments take precedence over inherited ones.
 
 Unlike `[ForgeUses]` (which enables cross-class method discovery for nested forging), `[ForgeIncludes]` inlines the base-type property mappings directly into the consuming method's generated body — no runtime delegation or separate method call.
+
+Included profile classes may be nested inside other classes (`typeof(Profiles.BaseForges)`).
 
 ### Properties
 

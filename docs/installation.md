@@ -2,16 +2,17 @@
 
 ## The short version
 
-Add two packages and you're done:
+Add one package and you're done:
 
 ```xml
 <ItemGroup>
     <PackageReference Include="FreakyKit.Forge.Generator" Version="1.5.0" />
-    <PackageReference Include="FreakyKit.Forge.Analyzers" Version="1.5.0" />
 </ItemGroup>
 ```
 
-`Generator` writes your mapping method bodies at compile time. `Analyzers` gives you 77 build-time diagnostics. Both automatically pull in `FreakyKit.Forge` (core attributes) as a transitive dependency — you never need to add it separately.
+`Generator` writes your mapping method bodies at compile time. It depends on `FreakyKit.Forge.Analyzers` (104 build-time diagnostics plus code fixes) and `FreakyKit.Forge` (core attributes), so NuGet brings both in — you never add them separately. Listing `FreakyKit.Forge.Analyzers` explicitly as well is harmless; the analyzer is loaded once.
+
+> **1.5.0 and earlier:** the Generator package does not depend on the analyzer yet. Add `<PackageReference Include="FreakyKit.Forge.Analyzers" Version="1.5.0" />` too, or diagnostics that only the analyzer reports (FKF002, FKF010, FKF100, FKF107, FKF300, …) won't appear.
 
 ---
 
@@ -20,8 +21,8 @@ Add two packages and you're done:
 | Package | When to install |
 |---------|----------------|
 | `FreakyKit.Forge.Generator` | Always — this is what generates the code |
-| `FreakyKit.Forge.Analyzers` | Always — this is what tells you when something's wrong at build time |
-| `FreakyKit.Forge` | Never directly — it comes for free via Generator and Analyzers |
+| `FreakyKit.Forge.Analyzers` | Not needed — comes with Generator (add it yourself on 1.5.0 and earlier) |
+| `FreakyKit.Forge` | Never directly — it comes for free via Generator |
 | `FreakyKit.Forge.Conventions` | Only if you want naming convention helpers (see below) |
 | `FreakyKit.Forge.Diagnostics` | Only if you're building your own Roslyn analyzers or tools on top of Forge |
 
@@ -30,25 +31,25 @@ Add two packages and you're done:
 ## Dependency graph
 
 ```
-FreakyKit.Forge.Generator  ──┐
-                              ├──▶  FreakyKit.Forge          (core attributes)
-FreakyKit.Forge.Analyzers  ──┤
-                              └──▶  FreakyKit.Forge.Diagnostics  (diagnostic descriptors)
+FreakyKit.Forge.Generator  ──▶  FreakyKit.Forge.Analyzers   (analyzer + code fixes)
+          │                               │
+          └───────────────┬───────────────┘
+                          ▼
+                   FreakyKit.Forge             (core attributes)
 ```
 
-Both `Generator` and `Analyzers` reference `FreakyKit.Forge` and `FreakyKit.Forge.Diagnostics` directly. NuGet restores them as transitive dependencies. You never reference them in your project file.
+`FreakyKit.Forge.Diagnostics` (the shared descriptors) is bundled inside both the Generator and Analyzers packages rather than being a NuGet dependency. NuGet restores everything else transitively — you only reference `FreakyKit.Forge.Generator`.
 
 ---
 
-## Generator only (no diagnostics)
+## Turning diagnostics down
 
-If you want the mapping implementations but don't need build-time validation:
+The analyzer comes with the generator. To quiet a specific diagnostic, set its severity in `.editorconfig` rather than removing the package:
 
-```xml
-<PackageReference Include="FreakyKit.Forge.Generator" Version="1.5.0" />
+```ini
+[*.cs]
+dotnet_diagnostic.FKF101.severity = none
 ```
-
-You'll still get compile errors for invalid C# in the generated output, but you won't see Forge-specific guidance like "destination member has no source match" (FKF100) or "nested forging disabled" (FKF300).
 
 ---
 

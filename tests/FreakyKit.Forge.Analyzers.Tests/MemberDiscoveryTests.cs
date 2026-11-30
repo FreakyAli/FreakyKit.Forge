@@ -30,8 +30,8 @@ public sealed class MemberDiscoveryTests : AnalyzerTestBase
                 }
             }
             """;
-        AssertContainsDiagnostic(source, "FKF400");
-        AssertDiagnosticSeverity(source, "FKF400", DiagnosticSeverity.Warning);
+        AssertToolchainContainsDiagnostic(source, "FKF400");
+        AssertToolchainDiagnosticSeverity(source, "FKF400", DiagnosticSeverity.Warning);
     }
 
     [Fact]
@@ -69,8 +69,8 @@ public sealed class MemberDiscoveryTests : AnalyzerTestBase
                 }
             }
             """;
-        AssertContainsDiagnostic(source, "FKF401");
-        AssertDiagnosticSeverity(source, "FKF401", DiagnosticSeverity.Info);
+        AssertToolchainContainsDiagnostic(source, "FKF401");
+        AssertToolchainDiagnosticSeverity(source, "FKF401", DiagnosticSeverity.Info);
     }
 
     [Fact]

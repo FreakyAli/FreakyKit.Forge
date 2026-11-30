@@ -32,7 +32,7 @@ public sealed class EnumMappingTests : AnalyzerTestBase
     }
 
     [Fact]
-    public void EnumToNonEnum_StillFKF200()
+    public void EnumToString_IsMapped_NotFKF200()
     {
         const string source = """
             using FreakyKit.Forge;
@@ -49,7 +49,10 @@ public sealed class EnumMappingTests : AnalyzerTestBase
                 }
             }
             """;
-        AssertContainsDiagnostic(source, "FKF200");
+        // Enum → string is supported by the generator (FKF230). The analyzer used to report a false
+        // FKF200 error here; FKF200 is now generator-owned, so the toolchain reports only FKF230.
+        AssertToolchainNotContainsDiagnostic(source, "FKF200");
+        AssertToolchainContainsDiagnostic(source, "FKF230");
     }
 
     [Fact]
@@ -70,6 +73,6 @@ public sealed class EnumMappingTests : AnalyzerTestBase
                 }
             }
             """;
-        AssertContainsDiagnostic(source, "FKF200");
+        AssertToolchainContainsDiagnostic(source, "FKF200");
     }
 }

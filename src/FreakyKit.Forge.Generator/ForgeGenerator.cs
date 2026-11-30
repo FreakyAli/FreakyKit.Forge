@@ -21,6 +21,13 @@ namespace FreakyKit.Forge.Generator;
 [Generator(LanguageNames.CSharp)]
 public sealed class ForgeGenerator : IIncrementalGenerator
 {
+    /// <summary>Step names for incremental-caching tests (GeneratorDriverOptions.TrackIncrementalGeneratorSteps).</summary>
+    internal static class TrackingNames
+    {
+        public const string ForgeClasses = "ForgeClasses";
+        public const string Validation = "Validation";
+    }
+
     // Depth limits for flattening and expression nesting
     private const int FlatteningDiagnosticThreshold = 3;
     private const int ExpressionNestingWarningThreshold = 4;
@@ -36,6 +43,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
                     cds.Modifiers.Any(SyntaxKind.StaticKeyword) &&
                     cds.Modifiers.Any(SyntaxKind.PartialKeyword),
                 transform: static (ctx, ct) => ExtractForgeClass(ctx, ct))
+            .WithTrackingName(TrackingNames.ForgeClasses)
             .Where(static model => model is not null)
             .Select(static (model, _) => model!);
 
@@ -43,7 +51,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
         {
             // Emit all diagnostics first
             foreach (var diag in model.Diagnostics)
-                spc.ReportDiagnostic(diag);
+                spc.ReportDiagnostic(diag.ToDiagnostic());
 
             // Only generate source if there are no errors
             if (model.HasErrors) return;
@@ -59,12 +67,13 @@ public sealed class ForgeGenerator : IIncrementalGenerator
                 "FreakyKit.Forge.ForgeUsesAttribute",
                 predicate: static (node, _) => node is ClassDeclarationSyntax,
                 transform: static (ctx, ct) => DetectForgeUsesMissingForge(ctx, ct))
+            .WithTrackingName(TrackingNames.Validation)
             .Where(static diag => diag is not null)
             .Select(static (diag, _) => diag!);
 
         context.RegisterSourceOutput(forgeUsesWithoutForge, static (spc, diag) =>
         {
-            spc.ReportDiagnostic(diag);
+            spc.ReportDiagnostic(diag.ToDiagnostic());
         });
 
         // Validation pipeline: Find methods with [ForgeMethod] but missing [Forge] on containing class
@@ -73,12 +82,13 @@ public sealed class ForgeGenerator : IIncrementalGenerator
                 "FreakyKit.Forge.ForgeMethodAttribute",
                 predicate: static (node, _) => node is MethodDeclarationSyntax,
                 transform: static (ctx, ct) => DetectForgeMethodWithoutForge(ctx, ct))
+            .WithTrackingName(TrackingNames.Validation)
             .Where(static diag => diag is not null)
             .Select(static (diag, _) => diag!);
 
         context.RegisterSourceOutput(forgeMethodWithoutForge, static (spc, diag) =>
         {
-            spc.ReportDiagnostic(diag);
+            spc.ReportDiagnostic(diag.ToDiagnostic());
         });
 
         // Validation pipeline: Find methods with [ForgeConverter] but missing [Forge] on containing class
@@ -87,12 +97,13 @@ public sealed class ForgeGenerator : IIncrementalGenerator
                 "FreakyKit.Forge.ForgeConverterAttribute",
                 predicate: static (node, _) => node is MethodDeclarationSyntax,
                 transform: static (ctx, ct) => DetectForgeConverterWithoutForge(ctx, ct))
+            .WithTrackingName(TrackingNames.Validation)
             .Where(static diag => diag is not null)
             .Select(static (diag, _) => diag!);
 
         context.RegisterSourceOutput(forgeConverterWithoutForge, static (spc, diag) =>
         {
-            spc.ReportDiagnostic(diag);
+            spc.ReportDiagnostic(diag.ToDiagnostic());
         });
 
         // Validation pipeline: Find classes with [ForgeIncludes] but missing [Forge]
@@ -101,12 +112,13 @@ public sealed class ForgeGenerator : IIncrementalGenerator
                 "FreakyKit.Forge.ForgeIncludesAttribute",
                 predicate: static (node, _) => node is ClassDeclarationSyntax,
                 transform: static (ctx, ct) => DetectForgeIncludesMissingForge(ctx, ct))
+            .WithTrackingName(TrackingNames.Validation)
             .Where(static diag => diag is not null)
             .Select(static (diag, _) => diag!);
 
         context.RegisterSourceOutput(forgeIncludesWithoutForge, static (spc, diag) =>
         {
-            spc.ReportDiagnostic(diag);
+            spc.ReportDiagnostic(diag.ToDiagnostic());
         });
 
         // Validation pipeline: Find methods with [ForgePolymorphic] but missing [Forge] on containing class
@@ -115,12 +127,13 @@ public sealed class ForgeGenerator : IIncrementalGenerator
                 "FreakyKit.Forge.ForgePolymorphicAttribute",
                 predicate: static (node, _) => node is MethodDeclarationSyntax,
                 transform: static (ctx, ct) => DetectForgePolymorphicWithoutForge(ctx, ct))
+            .WithTrackingName(TrackingNames.Validation)
             .Where(static diag => diag is not null)
             .Select(static (diag, _) => diag!);
 
         context.RegisterSourceOutput(forgePolymorphicWithoutForge, static (spc, diag) =>
         {
-            spc.ReportDiagnostic(diag);
+            spc.ReportDiagnostic(diag.ToDiagnostic());
         });
 
         // Validation pipeline: Find members with [ForgeMap] on non-destination types
@@ -129,12 +142,13 @@ public sealed class ForgeGenerator : IIncrementalGenerator
                 "FreakyKit.Forge.ForgeMapAttribute",
                 predicate: static (node, _) => node is PropertyDeclarationSyntax or FieldDeclarationSyntax,
                 transform: static (ctx, ct) => DetectForgeMapOnSourceMember(ctx, ct))
+            .WithTrackingName(TrackingNames.Validation)
             .Where(static diag => diag is not null)
             .Select(static (diag, _) => diag!);
 
         context.RegisterSourceOutput(forgeMapOnSourceMember, static (spc, diag) =>
         {
-            spc.ReportDiagnostic(diag);
+            spc.ReportDiagnostic(diag.ToDiagnostic());
         });
 
         // Validation pipeline: Find members with [ForgeIgnore] on non-destination types
@@ -143,12 +157,13 @@ public sealed class ForgeGenerator : IIncrementalGenerator
                 "FreakyKit.Forge.ForgeIgnoreAttribute",
                 predicate: static (node, _) => node is PropertyDeclarationSyntax or FieldDeclarationSyntax,
                 transform: static (ctx, ct) => DetectForgeIgnoreOnSourceMember(ctx, ct))
+            .WithTrackingName(TrackingNames.Validation)
             .Where(static diag => diag is not null)
             .Select(static (diag, _) => diag!);
 
         context.RegisterSourceOutput(forgeIgnoreOnSourceMember, static (spc, diag) =>
         {
-            spc.ReportDiagnostic(diag);
+            spc.ReportDiagnostic(diag.ToDiagnostic());
         });
     }
 
@@ -209,12 +224,12 @@ public sealed class ForgeGenerator : IIncrementalGenerator
         string destMemberName,
         ITypeSymbol srcType,
         IMethodSymbol method,
-        List<Diagnostic> diagnostics)
+        List<DiagnosticInfo> diagnostics)
     {
         // FKF315: Error if both IgnoreIfNull and NullFallback are set
         if (memberIgnoreIfNull && nullFallbackInt != 0)
         {
-            diagnostics.Add(Diagnostic.Create(
+            diagnostics.Add(DiagnosticInfo.Create(
                 ForgeDiagnostics.IgnoreIfNullAndNullFallbackConflict,
                 GetSafeLocation(method),
                 destMemberName));
@@ -224,7 +239,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
         // FKF314: Warning if NullFallback on value type
         if (nullFallbackInt != 0 && !srcType.IsReferenceType)
         {
-            diagnostics.Add(Diagnostic.Create(
+            diagnostics.Add(DiagnosticInfo.Create(
                 ForgeDiagnostics.NullFallbackOnValueType,
                 GetSafeLocation(method),
                 destMemberName));
@@ -242,7 +257,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
         var type = ctx.TargetSymbol as INamedTypeSymbol;
         if (type is null) return ForgeClassResult.Empty;
 
-        var diagnostics = new List<Diagnostic>();
+        var diagnostics = new List<DiagnosticInfo>();
 
         var forgeClassAttr = type.GetAttributes()
             .FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == "FreakyKit.Forge.ForgeAttribute");
@@ -289,7 +304,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
             if (!isCandidate)
             {
                 // FKF021: [ForgeMethod] on a method the generator cannot implement
-                diagnostics.Add(Diagnostic.Create(
+                diagnostics.Add(DiagnosticInfo.Create(
                     ForgeDiagnostics.ForgeMethodInvalidShape,
                     GetSafeLocation(method),
                     method.Name,
@@ -297,15 +312,10 @@ public sealed class ForgeGenerator : IIncrementalGenerator
                 continue;
             }
 
-            // Body check (analyzer handles FKF020)
+            // Body check — FKF020 is analyzer-owned (the analyzer also catches orphan bodied partials,
+            // which the generator never sees), so the generator only skips here.
             if (HasImplementationBody(method, ct))
-            {
-                diagnostics.Add(Diagnostic.Create(
-                    ForgeDiagnostics.ForgeMethodDeclaresBody,
-                    GetSafeLocation(method),
-                    method.Name));
                 continue;
-            }
 
             if (!overloadCandidates.TryGetValue(method.Name, out var bucket))
             {
@@ -323,7 +333,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
             if (!HasForgeAttribute(method)) continue;
             if (IsPartialWithBody(method, ct)) continue;
 
-            diagnostics.Add(Diagnostic.Create(
+            diagnostics.Add(DiagnosticInfo.Create(
                 ForgeDiagnostics.ForgeMethodInvalidShape,
                 GetSafeLocation(method),
                 method.Name,
@@ -337,7 +347,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
             {
                 foreach (var m in kvp.Value)
                 {
-                    diagnostics.Add(Diagnostic.Create(
+                    diagnostics.Add(DiagnosticInfo.Create(
                         ForgeDiagnostics.ForgeMethodNameOverloaded,
                         GetSafeLocation(m),
                         kvp.Key,
@@ -461,7 +471,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
             {
                 if (!allCompatibleProfiles.Contains(profileFqn))
                 {
-                    diagnostics.Add(Diagnostic.Create(
+                    diagnostics.Add(DiagnosticInfo.Create(
                         ForgeDiagnostics.IncludesNoCompatibleMethod,
                         type.Locations.FirstOrDefault(),
                         profileFqn,
@@ -518,14 +528,14 @@ public sealed class ForgeGenerator : IIncrementalGenerator
     /// → expression property generation → validation. Emits diagnostics for shape violations, member
     /// conflicts, and type mismatches. Returns null model on critical errors; diagnostics are always populated.
     /// </summary>
-    private static (ForgeMethodModel? Model, List<Diagnostic> Diagnostics) ExtractForgeMethod(
+    private static (ForgeMethodModel? Model, List<DiagnosticInfo> Diagnostics) ExtractForgeMethod(
         IMethodSymbol method,
         INamedTypeSymbol forgeClass,
         Microsoft.CodeAnalysis.Compilation compilation,
         System.Threading.CancellationToken ct,
         IReadOnlyList<string>? includedForgeClasses = null)
     {
-        var diagnostics = new List<Diagnostic>();
+        var diagnostics = new List<DiagnosticInfo>();
 
         // Detect update vs create shape
         bool isUpdate = IsUpdateMethodShape(method);
@@ -542,7 +552,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
         {
             if (isUpdate)
             {
-                diagnostics.Add(Diagnostic.Create(
+                diagnostics.Add(DiagnosticInfo.Create(
                     ForgeDiagnostics.PolymorphicIncompatibleOptions,
                     GetSafeLocation(method),
                     method.Name,
@@ -593,7 +603,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
             {
                 if (srcDictKey?.ToDisplayString() != "string")
                 {
-                    diagnostics.Add(Diagnostic.Create(
+                    diagnostics.Add(DiagnosticInfo.Create(
                         ForgeDiagnostics.DictionaryKeyTypeNotString,
                         GetSafeLocation(method),
                         rawSrc.ToDisplayString(), srcDictKey?.ToDisplayString() ?? "unknown"));
@@ -608,7 +618,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
             {
                 if (destDictKey?.ToDisplayString() != "string")
                 {
-                    diagnostics.Add(Diagnostic.Create(
+                    diagnostics.Add(DiagnosticInfo.Create(
                         ForgeDiagnostics.DictionaryKeyTypeNotString,
                         GetSafeLocation(method),
                         rawDest.ToDisplayString(), destDictKey?.ToDisplayString() ?? "unknown"));
@@ -630,7 +640,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
             destParameterName = method.Parameters[1].Name;
 
             // FKF040: info about update mode
-            diagnostics.Add(Diagnostic.Create(
+            diagnostics.Add(DiagnosticInfo.Create(
                 ForgeDiagnostics.UpdateModeActivated,
                 GetSafeLocation(method),
                 method.Name));
@@ -645,7 +655,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
         // FKF204: source/destination is not a named type (array ↔ object, type parameter, pointer, dynamic)
         if (sourceType is null)
         {
-            diagnostics.Add(Diagnostic.Create(
+            diagnostics.Add(DiagnosticInfo.Create(
                 ForgeDiagnostics.UnsupportedForgeMethodType,
                 GetSafeLocation(method),
                 method.Name,
@@ -655,7 +665,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
         if (destType is null)
         {
             var rawDestType = isUpdate ? method.Parameters[1].Type : method.ReturnType;
-            diagnostics.Add(Diagnostic.Create(
+            diagnostics.Add(DiagnosticInfo.Create(
                 ForgeDiagnostics.UnsupportedForgeMethodType,
                 GetSafeLocation(method),
                 method.Name,
@@ -677,7 +687,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
         // FKF504: GenerateExpression is incompatible with update method shape
         if (generateExpression && isUpdate)
         {
-            diagnostics.Add(Diagnostic.Create(
+            diagnostics.Add(DiagnosticInfo.Create(
                 ForgeDiagnostics.ExpressionIncompatibleWithUpdate,
                 GetSafeLocation(method),
                 method.Name));
@@ -686,7 +696,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
 
         if (includeFields)
         {
-            diagnostics.Add(Diagnostic.Create(
+            diagnostics.Add(DiagnosticInfo.Create(
                 ForgeDiagnostics.FieldsEnabled,
                 GetSafeLocation(method),
                 method.Name));
@@ -708,7 +718,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
             if (sourceMembers.ContainsKey(skipped.Key)) continue;   // an accessible member with this key wins
             if (!destMembers.ContainsKey(skipped.Key)) continue;    // no counterpart — nothing was lost
             if (!reportedInaccessible.Add("s:" + skipped.Key)) continue;
-            diagnostics.Add(Diagnostic.Create(
+            diagnostics.Add(DiagnosticInfo.Create(
                 ForgeDiagnostics.MemberNotAccessible,
                 GetSafeLocation(method),
                 skipped.Name,
@@ -723,10 +733,11 @@ public sealed class ForgeGenerator : IIncrementalGenerator
             construction = new ConstructionModel(ConstructionKind.None, new List<ConstructorArgModel>());
 
             // FKF041: check that dest type has at least one settable member
+            // (init-only members can't be assigned in an update method)
             bool hasSettable = false;
             foreach (var kvp in destMembers)
             {
-                if (!IsReadOnlyMember(destType, kvp.Key))
+                if (!IsReadOnlyMember(destType, kvp.Key) && !IsInitOnlyMember(destType, kvp.Key))
                 {
                     hasSettable = true;
                     break;
@@ -734,7 +745,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
             }
             if (!hasSettable)
             {
-                diagnostics.Add(Diagnostic.Create(
+                diagnostics.Add(DiagnosticInfo.Create(
                     ForgeDiagnostics.UpdateDestinationNoSettableMembers,
                     GetSafeLocation(method),
                     method.Name,
@@ -769,7 +780,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
             if (!sourceMembers.ContainsKey(skipped.Key)) continue;
             if (constructorUsedKeys.Contains(skipped.Key) && construction.Kind == ConstructionKind.Parameterized) continue;
             if (!reportedInaccessible.Add("d:" + skipped.Key)) continue;
-            diagnostics.Add(Diagnostic.Create(
+            diagnostics.Add(DiagnosticInfo.Create(
                 ForgeDiagnostics.MemberNotAccessible,
                 GetSafeLocation(method),
                 skipped.Name,
@@ -810,7 +821,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
                     if (ambiguousFlattening)
                     {
                         // Note: The message needs the longest matching prefix and the full key
-                        diagnostics.Add(Diagnostic.Create(
+                        diagnostics.Add(DiagnosticInfo.Create(
                             ForgeDiagnostics.AmbiguousFlatteningAutoResolved,
                             GetSafeLocation(method),
                             destMember.Name,
@@ -818,7 +829,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
                             flatteningPath?.Split('.').Last() ?? "unknown"));
                     }
 
-                    diagnostics.Add(Diagnostic.Create(
+                    diagnostics.Add(DiagnosticInfo.Create(
                         ForgeDiagnostics.FlattenedMapping,
                         GetSafeLocation(method),
                         destMember.Name,
@@ -828,7 +839,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
                     // FKF531: Emit info diagnostic if flattening depth >= threshold
                     if (flatteningDepth >= FlatteningDiagnosticThreshold)
                     {
-                        diagnostics.Add(Diagnostic.Create(
+                        diagnostics.Add(DiagnosticInfo.Create(
                             ForgeDiagnostics.DeepFlatteningDetected,
                             GetSafeLocation(method),
                             destMember.Name,
@@ -883,7 +894,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
                 else if (allowFlattening && depthLimitExceeded)
                 {
                     // FKF532: Flattening depth limit exceeded
-                    diagnostics.Add(Diagnostic.Create(
+                    diagnostics.Add(DiagnosticInfo.Create(
                         ForgeDiagnostics.FlatteningDepthLimitExceeded,
                         GetSafeLocation(method),
                         destMember.Name));
@@ -892,7 +903,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
                 // FKF544: a flattened path matched by name but not by type
                 if (allowFlattening && flatteningMismatchPath != null && flatteningMismatchType != null)
                 {
-                    diagnostics.Add(Diagnostic.Create(
+                    diagnostics.Add(DiagnosticInfo.Create(
                         ForgeDiagnostics.FlatteningTypeMismatch,
                         GetSafeLocation(method),
                         destMember.Name,
@@ -932,7 +943,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
 
                 if (shadowedBy != null)
                 {
-                    diagnostics.Add(Diagnostic.Create(
+                    diagnostics.Add(DiagnosticInfo.Create(
                         ForgeDiagnostics.ShadowedConditionMethod,
                         GetSafeLocation(method),
                         destMember.Name,
@@ -943,7 +954,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
 
                 if (conditionMethod == null)
                 {
-                    diagnostics.Add(Diagnostic.Create(
+                    diagnostics.Add(DiagnosticInfo.Create(
                         ForgeDiagnostics.ConditionMethodNotFound,
                         GetSafeLocation(method),
                         destMember.Name,
@@ -952,7 +963,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
                 }
                 else if (!conditionMethod.IsStatic || conditionMethod.Parameters.Length != 1 || conditionMethod.Parameters[0].Type.ToDisplayString() != sourceType.ToDisplayString() || conditionMethod.ReturnType.ToDisplayString() != "bool")
                 {
-                    diagnostics.Add(Diagnostic.Create(
+                    diagnostics.Add(DiagnosticInfo.Create(
                         ForgeDiagnostics.InvalidConditionMethodSignature,
                         GetSafeLocation(method),
                         destMember.Name,
@@ -961,7 +972,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
                 }
                 else if (conditionMethod.DeclaredAccessibility != Accessibility.Public && conditionMethod.DeclaredAccessibility != Accessibility.Internal)
                 {
-                    diagnostics.Add(Diagnostic.Create(
+                    diagnostics.Add(DiagnosticInfo.Create(
                         ForgeDiagnostics.ConditionMethodNotAccessible,
                         GetSafeLocation(method),
                         destMember.Name,
@@ -982,18 +993,18 @@ public sealed class ForgeGenerator : IIncrementalGenerator
             {
                 if (memberIgnoreIfNull)
                 {
-                    diagnostics.Add(Diagnostic.Create(ForgeDiagnostics.GuardOnInitOnlyMember, GetSafeLocation(method), destMember.Name, "IgnoreIfNull"));
+                    diagnostics.Add(DiagnosticInfo.Create(ForgeDiagnostics.GuardOnInitOnlyMember, GetSafeLocation(method), destMember.Name, "IgnoreIfNull"));
                     memberIgnoreIfNull = false;
                     nullCheckExpr = null;
                 }
                 if (memberIgnoreIfDefault)
                 {
-                    diagnostics.Add(Diagnostic.Create(ForgeDiagnostics.GuardOnInitOnlyMember, GetSafeLocation(method), destMember.Name, "IgnoreIfDefault"));
+                    diagnostics.Add(DiagnosticInfo.Create(ForgeDiagnostics.GuardOnInitOnlyMember, GetSafeLocation(method), destMember.Name, "IgnoreIfDefault"));
                     memberIgnoreIfDefault = false;
                 }
                 if (conditionMethodName != null)
                 {
-                    diagnostics.Add(Diagnostic.Create(ForgeDiagnostics.GuardOnInitOnlyMember, GetSafeLocation(method), destMember.Name, "Condition"));
+                    diagnostics.Add(DiagnosticInfo.Create(ForgeDiagnostics.GuardOnInitOnlyMember, GetSafeLocation(method), destMember.Name, "Condition"));
                     conditionMethodName = null;
                 }
             }
@@ -1010,7 +1021,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
                     : memberIgnoreIfDefault
                         ? "IgnoreIfDefault has no equivalent in expression trees"
                         : "IgnoreIfNull has no equivalent in expression trees";
-                diagnostics.Add(Diagnostic.Create(
+                diagnostics.Add(DiagnosticInfo.Create(
                     ForgeDiagnostics.ExpressionMemberExcluded,
                     GetSafeLocation(method),
                     destMember.Name,
@@ -1031,7 +1042,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
 
                 if (srcShareRef.HasValue && destShareRef.HasValue && srcShareRef.Value != destShareRef.Value)
                 {
-                    diagnostics.Add(Diagnostic.Create(
+                    diagnostics.Add(DiagnosticInfo.Create(
                         ForgeDiagnostics.ShareReferenceConflict,
                         GetSafeLocation(method),
                         destMember.Name,
@@ -1067,7 +1078,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
                     // FKF311: warn when a mutable same-type collection is reference-shared
                     if (isMutableCollection && effectiveShareReference)
                     {
-                        diagnostics.Add(Diagnostic.Create(
+                        diagnostics.Add(DiagnosticInfo.Create(
                             ForgeDiagnostics.SameTypeCollectionShared,
                             GetSafeLocation(method),
                             destMember.Name));
@@ -1083,7 +1094,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
                         && !IsImmutableListType(srcMember.Type)
                         && !IsImmutableHashSetType(srcMember.Type))
                     {
-                        diagnostics.Add(Diagnostic.Create(
+                        diagnostics.Add(DiagnosticInfo.Create(
                             ForgeDiagnostics.SameTypeReferenceShared,
                             GetSafeLocation(method),
                             destMember.Name,
@@ -1130,7 +1141,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
                     // InvalidOperationException at runtime if the expression is .Compile()'d
                     // and invoked against a null source. EF Core translates both identically.
                     expressionExpr = $"{paramName}.{srcMember.Name}.GetValueOrDefault()";
-                    diagnostics.Add(Diagnostic.Create(
+                    diagnostics.Add(DiagnosticInfo.Create(
                         ForgeDiagnostics.NullableValueTypeMapping,
                         GetSafeLocation(method),
                         key,
@@ -1189,7 +1200,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
                         else
                         {
                             // FKF212: source enum member missing in destination
-                            diagnostics.Add(Diagnostic.Create(
+                            diagnostics.Add(DiagnosticInfo.Create(
                                 ForgeDiagnostics.EnumMemberMissing,
                                 GetSafeLocation(method),
                                 srcField.Name,
@@ -1217,7 +1228,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
                         ternaryExpr = string.Join(" : ", ternaryArms) + $" : default({destEnumType.Name})";
                     }
 
-                    diagnostics.Add(Diagnostic.Create(
+                    diagnostics.Add(DiagnosticInfo.Create(
                         ForgeDiagnostics.EnumNameMapping,
                         GetSafeLocation(method),
                         key,
@@ -1241,7 +1252,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
                     var destEnumType = (INamedTypeSymbol)destMember.Type;
                     var castExpr = $"({destEnumType.Name}){paramName}.{srcMember.Name}";
 
-                    diagnostics.Add(Diagnostic.Create(
+                    diagnostics.Add(DiagnosticInfo.Create(
                         ForgeDiagnostics.EnumCastMapping,
                         GetSafeLocation(method),
                         key,
@@ -1263,7 +1274,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
             }
             else if (TryResolveEnumStringMapping(srcMember.Type, destMember.Type, srcParamName, srcMember.Name, srcSymbolForNull, destSymbolForNull, out var enumStringExpr))
             {
-                diagnostics.Add(Diagnostic.Create(
+                diagnostics.Add(DiagnosticInfo.Create(
                     ForgeDiagnostics.EnumStringMapping,
                     GetSafeLocation(method),
                     key,
@@ -1297,7 +1308,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
             }
             else if (TryResolveCollectionMapping(srcMember.Type, destMember.Type, forgeClass, allowNested, srcParamName, srcMember.Name, out var collectionExpr, out var collectionInfo, compilation, includedForgeClasses, diagnostics))
             {
-                diagnostics.Add(Diagnostic.Create(
+                diagnostics.Add(DiagnosticInfo.Create(
                     ForgeDiagnostics.CollectionMapping,
                     GetSafeLocation(method),
                     key,
@@ -1358,7 +1369,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
                 // Only report the materializer-specific reason here.
                 else if (generateExpression && !excludeFromExpression)
                 {
-                    diagnostics.Add(Diagnostic.Create(
+                    diagnostics.Add(DiagnosticInfo.Create(
                         ForgeDiagnostics.ExpressionMemberExcluded,
                         GetSafeLocation(method),
                         destMember.Name,
@@ -1385,7 +1396,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
             else if (FindConverterMethod(forgeClass, srcMember.Type, destMember.Type, out var converterName, compilation, includedForgeClasses))
             {
                 // Type converter found
-                diagnostics.Add(Diagnostic.Create(
+                diagnostics.Add(DiagnosticInfo.Create(
                     ForgeDiagnostics.ConverterUsed,
                     GetSafeLocation(method),
                     key, converterName!,
@@ -1397,7 +1408,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
                 // IgnoreIfNull/IgnoreIfDefault/Condition already reported centrally above.
                 if (generateExpression && !excludeFromExpression)
                 {
-                    diagnostics.Add(Diagnostic.Create(
+                    diagnostics.Add(DiagnosticInfo.Create(
                         ForgeDiagnostics.ExpressionMemberExcluded,
                         GetSafeLocation(method),
                         destMember.Name,
@@ -1420,7 +1431,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
                 // Implicit conversion available
                 if (isLossy)
                 {
-                    diagnostics.Add(Diagnostic.Create(
+                    diagnostics.Add(DiagnosticInfo.Create(
                         ForgeDiagnostics.LossyImplicitConversion,
                         GetSafeLocation(method),
                         key,
@@ -1498,7 +1509,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
                 else if (!nestedForgeExists)
                 {
                     // FKF200: incompatible types, no forge conversion available — block generation
-                    diagnostics.Add(Diagnostic.Create(
+                    diagnostics.Add(DiagnosticInfo.Create(
                         ForgeDiagnostics.IncompatibleMemberTypes,
                         GetSafeLocation(method),
                         key,
@@ -1527,7 +1538,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
                 m.Parameters[0].Type.ToDisplayString() == sourceType.ToDisplayString())
             {
                 beforeHookName = beforeName;
-                diagnostics.Add(Diagnostic.Create(
+                diagnostics.Add(DiagnosticInfo.Create(
                     ForgeDiagnostics.BeforeHookDetected,
                     GetSafeLocation(method),
                     beforeName, method.Name));
@@ -1540,7 +1551,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
                 m.Parameters[1].Type.ToDisplayString() == destType.ToDisplayString())
             {
                 afterHookName = afterName;
-                diagnostics.Add(Diagnostic.Create(
+                diagnostics.Add(DiagnosticInfo.Create(
                     ForgeDiagnostics.AfterHookDetected,
                     GetSafeLocation(method),
                     afterName, method.Name));
@@ -1550,7 +1561,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
         // FKF505: hooks are not invoked from the generated expression property
         if (generateExpression && (beforeHookName != null || afterHookName != null))
         {
-            diagnostics.Add(Diagnostic.Create(
+            diagnostics.Add(DiagnosticInfo.Create(
                 ForgeDiagnostics.ExpressionIgnoresHooks,
                 GetSafeLocation(method),
                 method.Name));
@@ -1582,7 +1593,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
         return (methodModel, diagnostics);
     }
 
-    private static (ForgeMethodModel? Model, List<Diagnostic> Diagnostics) ExtractCollectionProjectMethod(
+    private static (ForgeMethodModel? Model, List<DiagnosticInfo> Diagnostics) ExtractCollectionProjectMethod(
         IMethodSymbol method,
         INamedTypeSymbol forgeClass,
         ITypeSymbol sourceCollType,
@@ -1590,7 +1601,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
         ITypeSymbol srcElemType,
         ITypeSymbol destElemType,
         string srcParamName,
-        List<Diagnostic> diagnostics,
+        List<DiagnosticInfo> diagnostics,
         Microsoft.CodeAnalysis.Compilation? compilation = null,
         IReadOnlyList<string>? includedForgeClasses = null)
     {
@@ -1621,7 +1632,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
             }
             else
             {
-                diagnostics.Add(Diagnostic.Create(
+                diagnostics.Add(DiagnosticInfo.Create(
                     ForgeDiagnostics.IncompatibleMemberTypes,
                     GetSafeLocation(method),
                     method.Name,
@@ -1691,7 +1702,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
         return (model, diagnostics);
     }
 
-    private static (ForgeMethodModel? Model, List<Diagnostic> Diagnostics) ExtractDictionaryProjectMethod(
+    private static (ForgeMethodModel? Model, List<DiagnosticInfo> Diagnostics) ExtractDictionaryProjectMethod(
         IMethodSymbol method,
         INamedTypeSymbol forgeClass,
         ITypeSymbol sourceDictType,
@@ -1701,7 +1712,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
         ITypeSymbol destKeyType,
         ITypeSymbol destValType,
         string srcParamName,
-        List<Diagnostic> diagnostics,
+        List<DiagnosticInfo> diagnostics,
         Microsoft.CodeAnalysis.Compilation? compilation = null,
         IReadOnlyList<string>? includedForgeClasses = null)
     {
@@ -1712,7 +1723,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
 
         if (srcKeyType.ToDisplayString() != destKeyType.ToDisplayString())
         {
-            diagnostics.Add(Diagnostic.Create(
+            diagnostics.Add(DiagnosticInfo.Create(
                 ForgeDiagnostics.IncompatibleMemberTypes,
                 GetSafeLocation(method),
                 method.Name,
@@ -1739,7 +1750,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
         }
         else
         {
-            diagnostics.Add(Diagnostic.Create(
+            diagnostics.Add(DiagnosticInfo.Create(
                 ForgeDiagnostics.IncompatibleMemberTypes,
                 GetSafeLocation(method),
                 method.Name,
@@ -1771,14 +1782,14 @@ public sealed class ForgeGenerator : IIncrementalGenerator
         return (model, diagnostics);
     }
 
-    private static (ForgeMethodModel? Model, List<Diagnostic> Diagnostics) ExtractDictionaryToObjectMethod(
+    private static (ForgeMethodModel? Model, List<DiagnosticInfo> Diagnostics) ExtractDictionaryToObjectMethod(
         IMethodSymbol method,
         INamedTypeSymbol forgeClass,
         ITypeSymbol sourceDictType,
         INamedTypeSymbol destType,
         ITypeSymbol srcDictVal,
         string srcParamName,
-        List<Diagnostic> diagnostics,
+        List<DiagnosticInfo> diagnostics,
         Microsoft.CodeAnalysis.Compilation? compilation = null,
         IReadOnlyList<string>? includedForgeClasses = null)
     {
@@ -1804,7 +1815,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
                 if (!isNullable)
                 {
                     // Non-nullable type (both value types and reference types)
-                    diagnostics.Add(Diagnostic.Create(
+                    diagnostics.Add(DiagnosticInfo.Create(
                         ForgeDiagnostics.ReturnNullOnNonNullableType,
                         GetSafeLocation(method),
                         kvp.Value.Name,
@@ -1816,7 +1827,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
         // FKF701: Check if dictionary value type is supported (primitives, object, enums)
         if (!IsSupportedDictionaryValueType(srcDictVal))
         {
-            diagnostics.Add(Diagnostic.Create(
+            diagnostics.Add(DiagnosticInfo.Create(
                 ForgeDiagnostics.UnsupportedDictionaryValueType,
                 GetSafeLocation(method),
                 srcDictVal.ToDisplayString()));
@@ -1862,14 +1873,14 @@ public sealed class ForgeGenerator : IIncrementalGenerator
         return (model, diagnostics);
     }
 
-    private static (ForgeMethodModel? Model, List<Diagnostic> Diagnostics) ExtractObjectToDictionaryMethod(
+    private static (ForgeMethodModel? Model, List<DiagnosticInfo> Diagnostics) ExtractObjectToDictionaryMethod(
         IMethodSymbol method,
         INamedTypeSymbol forgeClass,
         INamedTypeSymbol sourceType,
         ITypeSymbol destDictType,
         ITypeSymbol destDictVal,
         string srcParamName,
-        List<Diagnostic> diagnostics,
+        List<DiagnosticInfo> diagnostics,
         Microsoft.CodeAnalysis.Compilation? compilation = null,
         IReadOnlyList<string>? includedForgeClasses = null)
     {
@@ -1919,12 +1930,12 @@ public sealed class ForgeGenerator : IIncrementalGenerator
         return (model, diagnostics);
     }
 
-    private static (ForgeMethodModel? Model, List<Diagnostic> Diagnostics) ExtractPolymorphicDispatchMethod(
+    private static (ForgeMethodModel? Model, List<DiagnosticInfo> Diagnostics) ExtractPolymorphicDispatchMethod(
         IMethodSymbol method,
         INamedTypeSymbol forgeClass,
         List<AttributeData> polymorphicAttrs,
         string srcParamName,
-        List<Diagnostic> diagnostics,
+        List<DiagnosticInfo> diagnostics,
         Microsoft.CodeAnalysis.Compilation compilation,
         IReadOnlyList<string>? includedForgeClasses = null)
     {
@@ -1946,7 +1957,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
             {
                 if (namedArg.Key == "GenerateExpression" && namedArg.Value.Value is true)
                 {
-                    diagnostics.Add(Diagnostic.Create(
+                    diagnostics.Add(DiagnosticInfo.Create(
                         ForgeDiagnostics.PolymorphicExpressionNotSupported,
                         location,
                         method.Name));
@@ -1967,7 +1978,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
 
                     if (!isDefault)
                     {
-                        diagnostics.Add(Diagnostic.Create(
+                        diagnostics.Add(DiagnosticInfo.Create(
                             ForgeDiagnostics.PolymorphicIncompatibleOptions,
                             location,
                             method.Name,
@@ -1993,7 +2004,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
             {
                 // Unreachable in practice: [ForgeUses] validation already resolved this FQN with the
                 // same lookup and reported FKF520 (dropping it) if resolution failed.
-                var includedClass = compilation.GetTypeByMetadataName(includedFqn) as INamedTypeSymbol;
+                var includedClass = ResolveTypeByDisplayName(compilation, includedFqn) as INamedTypeSymbol;
                 if (includedClass == null) continue;
                 foreach (var m in includedClass.GetMembers().OfType<IMethodSymbol>())
                 {
@@ -2012,7 +2023,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
             // FKF808: malformed attribute arguments
             if (attr.ConstructorArguments.Length < 2)
             {
-                diagnostics.Add(Diagnostic.Create(
+                diagnostics.Add(DiagnosticInfo.Create(
                     ForgeDiagnostics.PolymorphicInvalidArguments,
                     location,
                     method.Name,
@@ -2026,7 +2037,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
             if (derivedTypeArg.Value is not INamedTypeSymbol derivedSourceType)
             {
                 var found = (derivedTypeArg.Value as ITypeSymbol)?.ToDisplayString() ?? "null";
-                diagnostics.Add(Diagnostic.Create(
+                diagnostics.Add(DiagnosticInfo.Create(
                     ForgeDiagnostics.PolymorphicInvalidArguments,
                     location,
                     method.Name,
@@ -2035,7 +2046,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
             }
             if (methodNameArg.Value is not string targetMethodName)
             {
-                diagnostics.Add(Diagnostic.Create(
+                diagnostics.Add(DiagnosticInfo.Create(
                     ForgeDiagnostics.PolymorphicInvalidArguments,
                     location,
                     method.Name,
@@ -2049,7 +2060,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
             // FKF806: Duplicate derived source type
             if (!seenDerivedTypes.Add(derivedFqn))
             {
-                diagnostics.Add(Diagnostic.Create(
+                diagnostics.Add(DiagnosticInfo.Create(
                     ForgeDiagnostics.PolymorphicDuplicateSourceType,
                     location,
                     method.Name,
@@ -2064,7 +2075,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
                 || (conversion.IsImplicit && conversion.IsReference);
             if (!isDerivedFromSource)
             {
-                diagnostics.Add(Diagnostic.Create(
+                diagnostics.Add(DiagnosticInfo.Create(
                     ForgeDiagnostics.PolymorphicSourceTypeMismatch,
                     location,
                     method.Name,
@@ -2082,7 +2093,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
 
             if (targetCandidate.Symbol == null)
             {
-                diagnostics.Add(Diagnostic.Create(
+                diagnostics.Add(DiagnosticInfo.Create(
                     ForgeDiagnostics.PolymorphicMethodNotFound,
                     location,
                     method.Name,
@@ -2100,7 +2111,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
                 || (returnConversion.IsImplicit && returnConversion.IsReference);
             if (!returnTypeAssignable)
             {
-                diagnostics.Add(Diagnostic.Create(
+                diagnostics.Add(DiagnosticInfo.Create(
                     ForgeDiagnostics.PolymorphicReturnTypeMismatch,
                     location,
                     method.Name,
@@ -2114,7 +2125,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
             var qualifiedMethodName = targetMethodName;
             if (targetCandidate.ClassName != forgeClass.ToDisplayString())
             {
-                var includedClass = compilation.GetTypeByMetadataName(targetCandidate.ClassName);
+                var includedClass = ResolveTypeByDisplayName(compilation, targetCandidate.ClassName);
                 if (includedClass != null)
                 {
                     var fqClassName = includedClass.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
@@ -2145,7 +2156,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
                 var conv = compilation.ClassifyConversion(currentType, precedingType);
                 if (conv.IsIdentity || (conv.IsImplicit && conv.IsReference))
                 {
-                    diagnostics.Add(Diagnostic.Create(
+                    diagnostics.Add(DiagnosticInfo.Create(
                         ForgeDiagnostics.PolymorphicUnreachablePattern,
                         location,
                         method.Name,
@@ -2301,7 +2312,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
     private static void DetectCircularNestedForge(
         List<ForgeMethodModel> methodModels,
         List<IMethodSymbol> originalMethods,
-        List<Diagnostic> diagnostics)
+        List<DiagnosticInfo> diagnostics)
     {
         var methodSymbolLookup = originalMethods.ToDictionary(m => m.Name, m => m);
 
@@ -2336,7 +2347,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
                 var cycleStr = string.Join(" → ", cycle);
                 var methodSym = methodSymbolLookup.TryGetValue(cycle[0], out var sym) ? sym : null;
 
-                diagnostics.Add(Diagnostic.Create(
+                diagnostics.Add(DiagnosticInfo.Create(
                     ForgeDiagnostics.CircularNestedForge,
                     GetSafeLocation(methodSym),
                     cycleStr));
@@ -2405,7 +2416,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
     /// </summary>
     private static void ResolveExpressionInlining(
         List<ForgeMethodModel> methodModels,
-        List<Diagnostic> diagnostics,
+        List<DiagnosticInfo> diagnostics,
         System.Threading.CancellationToken ct,
         IReadOnlyDictionary<string, Location?>? methodLocations = null)
     {
@@ -2444,7 +2455,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
                     // would produce duplicates.
                     if (assignment.IgnoreIfNull && !assignment.IgnoreIfDefault && assignment.ConditionMethodName == null)
                     {
-                        diagnostics.Add(Diagnostic.Create(
+                        diagnostics.Add(DiagnosticInfo.Create(
                             ForgeDiagnostics.ExpressionMemberExcluded,
                             location: methodLocation,
                             assignment.DestMemberName,
@@ -2474,7 +2485,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
                     // FKF506: nested forge method not resolvable in expression tree
                     if (inlined == null)
                     {
-                        diagnostics.Add(Diagnostic.Create(
+                        diagnostics.Add(DiagnosticInfo.Create(
                             ForgeDiagnostics.ExpressionMemberExcluded,
                             location: methodLocation,
                             assignment.DestMemberName,
@@ -2510,7 +2521,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
                         updated = assignment.WithExpressionAssignment(null);
                         anyUpdated = true;
 
-                        diagnostics.Add(Diagnostic.Create(
+                        diagnostics.Add(DiagnosticInfo.Create(
                             ForgeDiagnostics.ExpressionMemberExcluded,
                             location: methodLocation,
                             assignment.DestMemberName,
@@ -2537,7 +2548,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
 
             if (maxDepth >= ExpressionNestingErrorThreshold)
             {
-                diagnostics.Add(Diagnostic.Create(
+                diagnostics.Add(DiagnosticInfo.Create(
                     ForgeDiagnostics.ExpressionNestingDepthLimitExceeded,
                     location: methodLocation,
                     method.MethodName,
@@ -2545,7 +2556,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
             }
             else if (maxDepth > ExpressionNestingWarningThreshold)
             {
-                diagnostics.Add(Diagnostic.Create(
+                diagnostics.Add(DiagnosticInfo.Create(
                     ForgeDiagnostics.ExpressionDeepNesting,
                     location: methodLocation,
                     method.MethodName,
@@ -2593,7 +2604,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
         Dictionary<string, ForgeMethodModel> lookup,
         HashSet<string> visitedChain,
         int depth,
-        List<Diagnostic> diagnostics,
+        List<DiagnosticInfo> diagnostics,
         string outerMethodName,
         string memberPath,
         Location? location,
@@ -2702,7 +2713,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
                 if (piece == null)
                 {
                     // FKF506: member dropped from the nested object initializer
-                    diagnostics.Add(Diagnostic.Create(
+                    diagnostics.Add(DiagnosticInfo.Create(
                         ForgeDiagnostics.ExpressionMemberExcluded,
                         location,
                         innerPath,
@@ -2763,14 +2774,14 @@ public sealed class ForgeGenerator : IIncrementalGenerator
     /// with automatic nullable T → Nullable&lt;T&gt; handling. Emits diagnostics for constructor
     /// ambiguity, missing parameters, and type mismatches.
     /// </summary>
-    private static (ConstructionModel Construction, List<Diagnostic> Diagnostics) DetermineConstruction(
+    private static (ConstructionModel Construction, List<DiagnosticInfo> Diagnostics) DetermineConstruction(
         INamedTypeSymbol destType,
         Dictionary<string, (ITypeSymbol Type, string Name, bool IsField)> sourceMembers,
         IMethodSymbol forgeMethod,
         string srcParamName,
         INamedTypeSymbol sourceType)
     {
-        var diagnostics = new List<Diagnostic>();
+        var diagnostics = new List<DiagnosticInfo>();
         var sourceName = sourceType.Name;
 
         // Filter to constructors accessible from generated code (internal or public)
@@ -2780,7 +2791,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
 
         if (viableCtors.Count == 0)
         {
-            diagnostics.Add(Diagnostic.Create(
+            diagnostics.Add(DiagnosticInfo.Create(
                 ForgeDiagnostics.NoViableConstructor,
                 GetSafeLocation(forgeMethod),
                 destType.Name,
@@ -2865,7 +2876,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
 
         if (viable.Count > 1)
         {
-            diagnostics.Add(Diagnostic.Create(
+            diagnostics.Add(DiagnosticInfo.Create(
                 ForgeDiagnostics.ConstructorAmbiguity,
                 GetSafeLocation(forgeMethod),
                 destType.Name));
@@ -2886,7 +2897,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
                 // Validate parameter type accessibility
                 if (param.Type.DeclaredAccessibility < Accessibility.Internal)
                 {
-                    diagnostics.Add(Diagnostic.Create(
+                    diagnostics.Add(DiagnosticInfo.Create(
                         ForgeDiagnostics.NoViableConstructor,
                         GetSafeLocation(forgeMethod),
                         destType.Name,
@@ -2901,7 +2912,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
                      TryResolveNullableMapping(src.Type, param.Type, out _));
                 if (!typesMatch)
                 {
-                    diagnostics.Add(Diagnostic.Create(
+                    diagnostics.Add(DiagnosticInfo.Create(
                         ForgeDiagnostics.MissingConstructorParameter,
                         GetSafeLocation(forgeMethod),
                         param.Name,
@@ -2912,7 +2923,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
         }
         else
         {
-            diagnostics.Add(Diagnostic.Create(
+            diagnostics.Add(DiagnosticInfo.Create(
                 ForgeDiagnostics.NoViableConstructor,
                 GetSafeLocation(forgeMethod),
                 destType.Name,
@@ -3433,7 +3444,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
     private static void ReportSkippedExpressionProperties(
         List<ForgeMethodModel> methodModels,
         List<IMethodSymbol> methodSymbols,
-        List<Diagnostic> diagnostics)
+        List<DiagnosticInfo> diagnostics)
     {
         for (int i = 0; i < methodModels.Count && i < methodSymbols.Count; i++)
         {
@@ -3453,7 +3464,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
             };
             if (reason == null) continue;
 
-            diagnostics.Add(Diagnostic.Create(
+            diagnostics.Add(DiagnosticInfo.Create(
                 ForgeDiagnostics.ExpressionPropertyNotGenerated,
                 GetSafeLocation(symbol),
                 model.MethodName,
@@ -3528,6 +3539,29 @@ public sealed class ForgeGenerator : IIncrementalGenerator
     // ─── Helpers ──────────────────────────────────────────────────────────────
 
     /// <summary>
+    /// Resolves a type from its <c>ToDisplayString()</c> name (e.g. <c>Ns.Outer.Inner</c>).
+    /// <see cref="Compilation.GetTypeByMetadataName"/> needs the metadata name, which separates nested
+    /// types with <c>+</c> (<c>Ns.Outer+Inner</c>), so a display name of a nested type never resolves
+    /// directly. This tries the name as-is first, then each namespace/containing-type split from the
+    /// right. In valid C# only one split can exist (a namespace and a type cannot share a full name).
+    /// </summary>
+    private static INamedTypeSymbol? ResolveTypeByDisplayName(Compilation compilation, string displayName)
+    {
+        var direct = compilation.GetTypeByMetadataName(displayName);
+        if (direct != null) return direct;
+
+        var segments = displayName.Split('.');
+        for (int namespaceSegments = segments.Length - 2; namespaceSegments >= 0; namespaceSegments--)
+        {
+            var ns = string.Join(".", segments, 0, namespaceSegments);
+            var types = string.Join("+", segments, namespaceSegments, segments.Length - namespaceSegments);
+            var candidate = compilation.GetTypeByMetadataName(ns.Length == 0 ? types : ns + "." + types);
+            if (candidate != null) return candidate;
+        }
+        return null;
+    }
+
+    /// <summary>
     /// Returns true if the member is accessible from a static, non-derived context in the forge assembly.
     /// </summary>
     private static bool IsMemberAccessibleFromStaticContext(ISymbol member, IAssemblySymbol? forgeAssembly)
@@ -3598,7 +3632,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
         INamedTypeSymbol type,
         bool includeFields,
         IMethodSymbol? forgeMethod,
-        List<Diagnostic>? diagnostics,
+        List<DiagnosticInfo>? diagnostics,
         bool isSourceSide = true,
         IAssemblySymbol? forgeAssembly = null,
         List<InaccessibleMember>? inaccessible = null)
@@ -3629,7 +3663,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
                     {
                         if (currentType.Equals(type, SymbolEqualityComparer.Default) && forgeMethod != null && diagnostics != null)
                         {
-                            diagnostics.Add(Diagnostic.Create(
+                            diagnostics.Add(DiagnosticInfo.Create(
                                 ForgeDiagnostics.DuplicateForgeMapTarget,
                                 GetSafeLocation(forgeMethod),
                                 key, prop.Name, type.Name));
@@ -3647,7 +3681,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
                     {
                         if (currentType.Equals(type, SymbolEqualityComparer.Default) && forgeMethod != null && diagnostics != null)
                         {
-                            diagnostics.Add(Diagnostic.Create(
+                            diagnostics.Add(DiagnosticInfo.Create(
                                 ForgeDiagnostics.FieldIgnored,
                                 GetSafeLocation(forgeMethod),
                                 field.Name,
@@ -3662,7 +3696,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
                     {
                         if (currentType.Equals(type, SymbolEqualityComparer.Default) && forgeMethod != null && diagnostics != null)
                         {
-                            diagnostics.Add(Diagnostic.Create(
+                            diagnostics.Add(DiagnosticInfo.Create(
                                 ForgeDiagnostics.DuplicateForgeMapTarget,
                                 GetSafeLocation(forgeMethod),
                                 key, field.Name, type.Name));
@@ -3925,7 +3959,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
         out string? methodName,
         Microsoft.CodeAnalysis.Compilation? compilation = null,
         IReadOnlyList<string>? includedForgeClasses = null,
-        List<Diagnostic>? diagnostics = null,
+        List<DiagnosticInfo>? diagnostics = null,
         string? memberName = null)
     {
         var sourceDisplay = sourceType.ToDisplayString();
@@ -3958,7 +3992,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
 
             foreach (var includedFqn in includedForgeClasses)
             {
-                var includedClass = compilation.GetTypeByMetadataName(includedFqn) as INamedTypeSymbol;
+                var includedClass = ResolveTypeByDisplayName(compilation, includedFqn) as INamedTypeSymbol;
                 if (includedClass != null)
                 {
                     foreach (var member in includedClass.GetMembers())
@@ -3992,7 +4026,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
             {
                 foreach (var (shadowedFqn, shadowedName) in shadowedMethods)
                 {
-                    diagnostics.Add(Diagnostic.Create(
+                    diagnostics.Add(DiagnosticInfo.Create(
                         ForgeDiagnostics.ShadowedNestedForgeMethod,
                         forgeClass.Locations[0],
                         memberName,
@@ -4005,7 +4039,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
             if (firstMatch != null && firstMatchFqn != null)
             {
                 // Qualify the method name with the fully qualified class name for included classes
-                var includedClass = compilation.GetTypeByMetadataName(firstMatchFqn);
+                var includedClass = ResolveTypeByDisplayName(compilation, firstMatchFqn);
                 if (includedClass != null)
                 {
                     // Use fully qualified name to handle cross-namespace scenarios
@@ -4076,7 +4110,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
 
         foreach (var includedFqn in includedForgeClasses)
         {
-            var includedClass = compilation.GetTypeByMetadataName(includedFqn);
+            var includedClass = ResolveTypeByDisplayName(compilation, includedFqn);
             if (includedClass == null) continue;
 
             var candidate = includedClass.GetMembers()
@@ -4107,7 +4141,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
 
         foreach (var includedFqn in includedForgeClasses)
         {
-            var includedClass = compilation.GetTypeByMetadataName(includedFqn);
+            var includedClass = ResolveTypeByDisplayName(compilation, includedFqn);
             if (includedClass == null) continue;
 
             var fallback = includedClass.GetMembers()
@@ -4226,7 +4260,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
         {
             foreach (var includedFqn in includedForgeClasses)
             {
-                var includedClass = compilation.GetTypeByMetadataName(includedFqn) as INamedTypeSymbol;
+                var includedClass = ResolveTypeByDisplayName(compilation, includedFqn) as INamedTypeSymbol;
                 if (includedClass != null)
                 {
                     foreach (var member in includedClass.GetMembers())
@@ -4240,7 +4274,10 @@ public sealed class ForgeGenerator : IIncrementalGenerator
                             m.Parameters[0].Type.ToDisplayString() == srcDisplay &&
                             m.ReturnType.ToDisplayString() == destDisplay)
                         {
-                            converterName = m.Name;
+                            // Converters from included classes must be qualified — the generated code
+                            // lives in the consuming forge class, where the bare name does not resolve.
+                            var fqClassName = includedClass.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
+                            converterName = $"{fqClassName}.{m.Name}";
                             return true;
                         }
                     }
@@ -4342,7 +4379,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
         out CollectionMappingInfo? info,
         Microsoft.CodeAnalysis.Compilation? compilation = null,
         IReadOnlyList<string>? includedForgeClasses = null,
-        List<Diagnostic>? diagnostics = null)
+        List<DiagnosticInfo>? diagnostics = null)
     {
         expression = "";
         info = null;
@@ -4486,7 +4523,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
         out string expression,
         Microsoft.CodeAnalysis.Compilation? compilation = null,
         IReadOnlyList<string>? includedForgeClasses = null,
-        List<Diagnostic>? diagnostics = null)
+        List<DiagnosticInfo>? diagnostics = null)
     {
         expression = "";
         if (!GetDictionaryKeyValueTypes(srcType, out var srcKey, out var srcVal)) return false;
@@ -5069,19 +5106,45 @@ public sealed class ForgeGenerator : IIncrementalGenerator
 
     private enum GeneratorForgeMode { Implicit = 0, Explicit = 1 }
 
-    private sealed class ForgeClassResult
+    /// <summary>
+    /// Output of the per-class transform. Must have value equality: the incremental driver compares
+    /// it with the previous run's value and skips code generation when they are equal.
+    /// </summary>
+    private sealed class ForgeClassResult : IEquatable<ForgeClassResult>
     {
-        public static readonly ForgeClassResult Empty = new(null, System.Array.Empty<Diagnostic>(), hasErrors: false);
+        public static readonly ForgeClassResult Empty = new(null, System.Array.Empty<DiagnosticInfo>(), hasErrors: false);
 
         public ForgeClassModel? ClassModel { get; }
-        public IReadOnlyList<Diagnostic> Diagnostics { get; }
+        public IReadOnlyList<DiagnosticInfo> Diagnostics { get; }
         public bool HasErrors { get; }
 
-        public ForgeClassResult(ForgeClassModel? classModel, IReadOnlyList<Diagnostic> diagnostics, bool hasErrors)
+        public ForgeClassResult(ForgeClassModel? classModel, IReadOnlyList<DiagnosticInfo> diagnostics, bool hasErrors)
         {
             ClassModel = classModel;
             Diagnostics = diagnostics;
             HasErrors = hasErrors;
+        }
+
+        public bool Equals(ForgeClassResult? other)
+        {
+            if (other is null) return false;
+            if (ReferenceEquals(this, other)) return true;
+            return HasErrors == other.HasErrors
+                && Equals(ClassModel, other.ClassModel)
+                && Diagnostics.SequenceEqual(other.Diagnostics);
+        }
+
+        public override bool Equals(object? obj) => Equals(obj as ForgeClassResult);
+
+        public override int GetHashCode()
+        {
+            unchecked
+            {
+                int hash = HasErrors ? 1 : 0;
+                hash = hash * 31 + (ClassModel?.GetHashCode() ?? 0);
+                hash = hash * 31 + Diagnostics.Count;
+                return hash;
+            }
         }
     }
 
@@ -5113,10 +5176,10 @@ public sealed class ForgeGenerator : IIncrementalGenerator
         return null;
     }
 
-    private static (IReadOnlyList<string> IncludedFqns, List<Diagnostic> Diagnostics) ExtractAndValidateForgeUses(
+    private static (IReadOnlyList<string> IncludedFqns, List<DiagnosticInfo> Diagnostics) ExtractAndValidateForgeUses(
         INamedTypeSymbol forgeClass,
         Microsoft.CodeAnalysis.Compilation compilation,
-        List<Diagnostic> parentDiagnostics)
+        List<DiagnosticInfo> parentDiagnostics)
     {
         return ExtractAndValidateForgeClassReferences(
             forgeClass, compilation,
@@ -5145,7 +5208,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
 
         visited.Add(target);
 
-        var targetSymbol = compilation.GetTypeByMetadataName(target);
+        var targetSymbol = ResolveTypeByDisplayName(compilation, target);
         if (targetSymbol == null)
             return false;
 
@@ -5197,7 +5260,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
     /// Detects classes with [ForgeUses] but missing [Forge] attribute.
     /// Returns a diagnostic if the class has [ForgeUses] but no [Forge], otherwise null.
     /// </summary>
-    private static Diagnostic? DetectForgeUsesMissingForge(
+    private static DiagnosticInfo? DetectForgeUsesMissingForge(
         GeneratorAttributeSyntaxContext ctx,
         System.Threading.CancellationToken ct)
     {
@@ -5212,7 +5275,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
         if (hasForgeAttr) return null;
 
         // Has [ForgeUses] but no [Forge] — emit FKF524
-        return Diagnostic.Create(
+        return DiagnosticInfo.Create(
             ForgeDiagnostics.ForgeUsesMissingForgeAttribute,
             type.Locations.FirstOrDefault(),
             type.Name);
@@ -5222,7 +5285,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
     /// Detects methods with [ForgeMethod] but missing [Forge] on the containing class.
     /// Returns a diagnostic if the method has [ForgeMethod] but its containing class lacks [Forge], otherwise null.
     /// </summary>
-    private static Diagnostic? DetectForgeMethodWithoutForge(
+    private static DiagnosticInfo? DetectForgeMethodWithoutForge(
         GeneratorAttributeSyntaxContext ctx,
         System.Threading.CancellationToken ct)
     {
@@ -5240,7 +5303,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
         if (hasForgeAttr) return null;
 
         // Has [ForgeMethod] but containing class lacks [Forge] — emit FKF525
-        return Diagnostic.Create(
+        return DiagnosticInfo.Create(
             ForgeDiagnostics.ForgeMethodWithoutForgeClass,
             method.Locations.FirstOrDefault(),
             method.Name);
@@ -5250,7 +5313,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
     /// Detects methods with [ForgeConverter] but missing [Forge] on the containing class.
     /// Returns a diagnostic if the method has [ForgeConverter] but its containing class lacks [Forge], otherwise null.
     /// </summary>
-    private static Diagnostic? DetectForgeConverterWithoutForge(
+    private static DiagnosticInfo? DetectForgeConverterWithoutForge(
         GeneratorAttributeSyntaxContext ctx,
         System.Threading.CancellationToken ct)
     {
@@ -5268,7 +5331,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
         if (hasForgeAttr) return null;
 
         // Has [ForgeConverter] but containing class lacks [Forge] — emit FKF526
-        return Diagnostic.Create(
+        return DiagnosticInfo.Create(
             ForgeDiagnostics.ForgeConverterWithoutForgeClass,
             method.Locations.FirstOrDefault(),
             method.Name);
@@ -5278,7 +5341,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
     /// Detects methods with [ForgePolymorphic] but missing [Forge] on the containing class.
     /// Returns FKF807 if the method has [ForgePolymorphic] but its containing class lacks [Forge], otherwise null.
     /// </summary>
-    private static Diagnostic? DetectForgePolymorphicWithoutForge(
+    private static DiagnosticInfo? DetectForgePolymorphicWithoutForge(
         GeneratorAttributeSyntaxContext ctx,
         System.Threading.CancellationToken ct)
     {
@@ -5293,7 +5356,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
 
         if (hasForgeAttr) return null;
 
-        return Diagnostic.Create(
+        return DiagnosticInfo.Create(
             ForgeDiagnostics.ForgePolymorphicWithoutForgeClass,
             method.Locations.FirstOrDefault(),
             method.Name);
@@ -5304,7 +5367,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
     /// [ForgeMap] only affects destination type members; if found on source types, it has no effect.
     /// Returns a diagnostic if the member's containing type is not used as a destination, otherwise null.
     /// </summary>
-    private static Diagnostic? DetectForgeMapOnSourceMember(
+    private static DiagnosticInfo? DetectForgeMapOnSourceMember(
         GeneratorAttributeSyntaxContext ctx,
         System.Threading.CancellationToken ct)
     {
@@ -5323,7 +5386,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
 
         var memberName = (member as IPropertySymbol)?.Name ?? (member as IFieldSymbol)?.Name ?? "Unknown";
 
-        return Diagnostic.Create(
+        return DiagnosticInfo.Create(
             ForgeDiagnostics.ForgeMapOnSourceMember,
             member.Locations.FirstOrDefault(),
             $"{containingType.Name}.{memberName}");
@@ -5334,7 +5397,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
     /// [ForgeIgnore] only affects destination type members; if found on source types, it has no effect.
     /// Returns a diagnostic if the member's containing type is not used as a destination, otherwise null.
     /// </summary>
-    private static Diagnostic? DetectForgeIgnoreOnSourceMember(
+    private static DiagnosticInfo? DetectForgeIgnoreOnSourceMember(
         GeneratorAttributeSyntaxContext ctx,
         System.Threading.CancellationToken ct)
     {
@@ -5353,7 +5416,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
 
         var memberName = (member as IPropertySymbol)?.Name ?? (member as IFieldSymbol)?.Name ?? "Unknown";
 
-        return Diagnostic.Create(
+        return DiagnosticInfo.Create(
             ForgeDiagnostics.ForgeIgnoreOnSourceMember,
             member.Locations.FirstOrDefault(),
             $"{containingType.Name}.{memberName}");
@@ -5449,7 +5512,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
     /// </summary>
     private delegate bool CircularDetector(string origin, string target, Microsoft.CodeAnalysis.Compilation compilation, HashSet<string> visited, out List<string> cycle);
 
-    private static (IReadOnlyList<string> IncludedFqns, List<Diagnostic> Diagnostics) ExtractAndValidateForgeClassReferences(
+    private static (IReadOnlyList<string> IncludedFqns, List<DiagnosticInfo> Diagnostics) ExtractAndValidateForgeClassReferences(
         INamedTypeSymbol forgeClass,
         Microsoft.CodeAnalysis.Compilation compilation,
         string attributeDisplayName,
@@ -5458,7 +5521,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
         DiagnosticDescriptor circularDiagnostic,
         CircularDetector circularDetector)
     {
-        var diagnostics = new List<Diagnostic>();
+        var diagnostics = new List<DiagnosticInfo>();
         var includedFqns = new List<string>();
 
         var attr = forgeClass.GetAttributes()
@@ -5479,10 +5542,10 @@ public sealed class ForgeGenerator : IIncrementalGenerator
                         var includedFqn = includedType.ToDisplayString();
                         var forgeClassFqn = forgeClass.ToDisplayString();
 
-                        var includedSymbol = compilation.GetTypeByMetadataName(includedFqn);
+                        var includedSymbol = ResolveTypeByDisplayName(compilation, includedFqn);
                         if (includedSymbol == null)
                         {
-                            diagnostics.Add(Diagnostic.Create(notFoundDiagnostic, forgeClass.Locations[0], includedFqn));
+                            diagnostics.Add(DiagnosticInfo.Create(notFoundDiagnostic, forgeClass.Locations[0], includedFqn));
                             continue;
                         }
 
@@ -5490,20 +5553,20 @@ public sealed class ForgeGenerator : IIncrementalGenerator
                             .Any(a => a.AttributeClass?.ToDisplayString() == "FreakyKit.Forge.ForgeAttribute");
                         if (!hasForgeAttr)
                         {
-                            diagnostics.Add(Diagnostic.Create(notForgeDiagnostic, forgeClass.Locations[0], includedFqn));
+                            diagnostics.Add(DiagnosticInfo.Create(notForgeDiagnostic, forgeClass.Locations[0], includedFqn));
                             continue;
                         }
 
                         if (includedFqn == forgeClassFqn)
                         {
-                            diagnostics.Add(Diagnostic.Create(circularDiagnostic, forgeClass.Locations[0],
+                            diagnostics.Add(DiagnosticInfo.Create(circularDiagnostic, forgeClass.Locations[0],
                                 $"{forgeClass.Name} → {forgeClass.Name}"));
                             continue;
                         }
 
                         if (circularDetector(forgeClassFqn, includedFqn, compilation, new HashSet<string>(), out var cycle))
                         {
-                            diagnostics.Add(Diagnostic.Create(circularDiagnostic, forgeClass.Locations[0],
+                            diagnostics.Add(DiagnosticInfo.Create(circularDiagnostic, forgeClass.Locations[0],
                                 string.Join(" → ", cycle)));
                             continue;
                         }
@@ -5523,10 +5586,10 @@ public sealed class ForgeGenerator : IIncrementalGenerator
     /// Extracts and validates [ForgeIncludes] attribute on a forge class.
     /// Delegates to shared helper with ForgeIncludes-specific diagnostics (FKF533-538).
     /// </summary>
-    private static (IReadOnlyList<string> IncludedFqns, List<Diagnostic> Diagnostics) ExtractAndValidateForgeIncludes(
+    private static (IReadOnlyList<string> IncludedFqns, List<DiagnosticInfo> Diagnostics) ExtractAndValidateForgeIncludes(
         INamedTypeSymbol forgeClass,
         Microsoft.CodeAnalysis.Compilation compilation,
-        List<Diagnostic> parentDiagnostics)
+        List<DiagnosticInfo> parentDiagnostics)
     {
         return ExtractAndValidateForgeClassReferences(
             forgeClass, compilation,
@@ -5555,7 +5618,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
 
         visited.Add(target);
 
-        var targetSymbol = compilation.GetTypeByMetadataName(target);
+        var targetSymbol = ResolveTypeByDisplayName(compilation, target);
         if (targetSymbol == null)
             return false;
 
@@ -5611,7 +5674,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
     /// - Skips assignments that overlap with the consuming method's constructor parameters
     /// - Returns the set of profile FQNs that had at least one compatible method (for FKF536 aggregation)
     /// </summary>
-    private static (List<MemberAssignmentModel> MergedAssignments, List<Diagnostic> Diagnostics, HashSet<string> CompatibleProfiles) MergeIncludedProfileAssignments(
+    private static (List<MemberAssignmentModel> MergedAssignments, List<DiagnosticInfo> Diagnostics, HashSet<string> CompatibleProfiles) MergeIncludedProfileAssignments(
         IMethodSymbol method,
         INamedTypeSymbol forgeClass,
         IReadOnlyList<string> includedProfileFqns,
@@ -5621,7 +5684,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
         ConstructionModel? construction = null,
         Dictionary<string, ForgeMethodModel?>? profileMethodCache = null)
     {
-        var diagnostics = new List<Diagnostic>();
+        var diagnostics = new List<DiagnosticInfo>();
 
         var compatibleProfiles = new HashSet<string>();
 
@@ -5675,7 +5738,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
         {
             // Unreachable in practice: every profile FQN was resolved with this same lookup during
             // [ForgeIncludes] validation, which reports FKF533 and drops it if resolution fails.
-            var profileSymbol = compilation.GetTypeByMetadataName(profileFqn);
+            var profileSymbol = ResolveTypeByDisplayName(compilation, profileFqn);
             if (profileSymbol == null) continue;
 
             // Find all static partial methods in the profile class
@@ -5743,7 +5806,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
                 if (profileMethodModel == null)
                 {
                     // FKF543: compatible profile method failed extraction — nothing is inherited from it
-                    diagnostics.Add(Diagnostic.Create(
+                    diagnostics.Add(DiagnosticInfo.Create(
                         ForgeDiagnostics.IncludesProfileMethodFailed,
                         GetSafeLocation(method),
                         profileMethod.Name,
@@ -5759,7 +5822,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
                         if (localDestNames.Contains(assignment.DestMemberName))
                         {
                             // FKF537: Local assignment shadows inherited
-                            diagnostics.Add(Diagnostic.Create(
+                            diagnostics.Add(DiagnosticInfo.Create(
                                 ForgeDiagnostics.IncludesAssignmentShadowed,
                                 GetSafeLocation(method),
                                 assignment.DestMemberName,
@@ -5768,7 +5831,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
                         else
                         {
                             // FKF542: Diamond dedup — already inherited from a prior profile class
-                            diagnostics.Add(Diagnostic.Create(
+                            diagnostics.Add(DiagnosticInfo.Create(
                                 ForgeDiagnostics.IncludesDiamondDedup,
                                 GetSafeLocation(method),
                                 assignment.DestMemberName,
@@ -5782,7 +5845,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
                     // FKF539: Destination member does not exist on the consuming dest type
                     if (!consumingDestMembers.Contains(assignment.DestMemberName))
                     {
-                        diagnostics.Add(Diagnostic.Create(
+                        diagnostics.Add(DiagnosticInfo.Create(
                             ForgeDiagnostics.IncludesDestMemberNotFound,
                             GetSafeLocation(method),
                             assignment.DestMemberName,
@@ -5794,7 +5857,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
                     // FKF540: Constructor already handles this member
                     if (constructorUsedKeys.Contains(assignment.DestMemberName))
                     {
-                        diagnostics.Add(Diagnostic.Create(
+                        diagnostics.Add(DiagnosticInfo.Create(
                             ForgeDiagnostics.IncludesConstructorHandlesMember,
                             GetSafeLocation(method),
                             assignment.DestMemberName,
@@ -5806,7 +5869,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
                     // FKF541: Init-only assignment skipped in update method
                     if (isUpdate && assignment.IsInitOnly)
                     {
-                        diagnostics.Add(Diagnostic.Create(
+                        diagnostics.Add(DiagnosticInfo.Create(
                             ForgeDiagnostics.IncludesInitOnlyInUpdateSkipped,
                             GetSafeLocation(method),
                             assignment.DestMemberName,
@@ -5931,7 +5994,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
     /// Detects classes with [ForgeIncludes] but missing [Forge] attribute.
     /// Returns a diagnostic if the class has [ForgeIncludes] but no [Forge], otherwise null.
     /// </summary>
-    private static Diagnostic? DetectForgeIncludesMissingForge(
+    private static DiagnosticInfo? DetectForgeIncludesMissingForge(
         GeneratorAttributeSyntaxContext ctx,
         System.Threading.CancellationToken ct)
     {
@@ -5943,7 +6006,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
 
         if (hasForgeAttr) return null;
 
-        return Diagnostic.Create(
+        return DiagnosticInfo.Create(
             ForgeDiagnostics.ForgeIncludesMissingForgeAttribute,
             type.Locations.FirstOrDefault(),
             type.Name);

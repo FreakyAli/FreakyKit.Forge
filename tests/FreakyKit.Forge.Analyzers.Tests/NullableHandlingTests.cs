@@ -23,8 +23,8 @@ public sealed class NullableHandlingTests : AnalyzerTestBase
             }
             """;
 
-        AssertNotContainsDiagnostic(source, "FKF200");
-        AssertContainsDiagnostic(source, "FKF201");
+        AssertToolchainNotContainsDiagnostic(source, "FKF200");
+        AssertToolchainContainsDiagnostic(source, "FKF201");
     }
 
     [Fact]
@@ -66,7 +66,7 @@ public sealed class NullableHandlingTests : AnalyzerTestBase
             }
             """;
 
-        AssertContainsDiagnostic(source, "FKF200");
+        AssertToolchainContainsDiagnostic(source, "FKF200");
     }
 
     [Fact]

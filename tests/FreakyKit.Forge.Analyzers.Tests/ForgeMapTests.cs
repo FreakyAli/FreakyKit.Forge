@@ -96,7 +96,7 @@ public sealed class ForgeMapTests : AnalyzerTestBase
             }
             """;
 
-        AssertContainsDiagnostic(source, "FKF105");
+        AssertToolchainContainsDiagnostic(source, "FKF105");
     }
 
     [Fact]
@@ -117,6 +117,6 @@ public sealed class ForgeMapTests : AnalyzerTestBase
             }
             """;
 
-        AssertContainsDiagnostic(source, "FKF200");
+        AssertToolchainContainsDiagnostic(source, "FKF200");
     }
 }

@@ -30,8 +30,8 @@ public sealed class UpdateErrorAnalyzerTests : AnalyzerTestBase
             }
             """;
 
-        AssertContainsDiagnostic(source, "FKF041");
-        AssertDiagnosticSeverity(source, "FKF041", DiagnosticSeverity.Error);
+        AssertToolchainContainsDiagnostic(source, "FKF041");
+        AssertToolchainDiagnosticSeverity(source, "FKF041", DiagnosticSeverity.Error);
     }
 
     [Fact]
@@ -130,7 +130,7 @@ public sealed class UpdateErrorAnalyzerTests : AnalyzerTestBase
             }
             """;
 
-        AssertContainsDiagnostic(source, "FKF041");
+        AssertToolchainContainsDiagnostic(source, "FKF041");
     }
 
     [Fact]
@@ -152,7 +152,7 @@ public sealed class UpdateErrorAnalyzerTests : AnalyzerTestBase
             }
             """;
 
-        AssertContainsDiagnostic(source, "FKF041");
+        AssertToolchainContainsDiagnostic(source, "FKF041");
     }
 
     [Fact]
@@ -195,7 +195,7 @@ public sealed class UpdateErrorAnalyzerTests : AnalyzerTestBase
             }
             """;
 
-        AssertContainsDiagnostic(source, "FKF041");
+        AssertToolchainContainsDiagnostic(source, "FKF041");
     }
 
     [Fact]

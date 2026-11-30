@@ -55,7 +55,7 @@ No runtime configuration, no DI:
 
 ```xml
 <PackageReference Include="FreakyKit.Forge.Generator" Version="1.5.0" />
-<PackageReference Include="FreakyKit.Forge.Analyzers" Version="1.5.0" />
+<!-- 1.5.0 and earlier: also add FreakyKit.Forge.Analyzers -->
 ```
 
 ```csharp
@@ -533,7 +533,7 @@ public static partial class AnimalForges
 
 ## Migration Checklist
 
-- [ ] **Install packages**: Add `FreakyKit.Forge.Generator` and `FreakyKit.Forge.Analyzers`
+- [ ] **Install packages**: Add `FreakyKit.Forge.Generator` (it brings `FreakyKit.Forge.Analyzers`; on 1.5.0 and earlier add both)
 - [ ] **Remove Mapster**: Uninstall `Mapster`, `Mapster.Core`, and `Mapster.Tool`
 - [ ] **Remove DI registration**: Delete `TypeAdapterConfig` and `ServiceMapper` registrations
 - [ ] **Remove `.Adapt<T>()` calls**: Replace with static forge calls or extension methods

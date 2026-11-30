@@ -28,7 +28,7 @@ public sealed class MethodShapeTests : AnalyzerTestBase
                 }
             }
             """;
-        AssertContainsDiagnostic(source, "FKF020");
+        AssertToolchainContainsDiagnostic(source, "FKF020");
     }
 
     [Fact]
@@ -47,7 +47,7 @@ public sealed class MethodShapeTests : AnalyzerTestBase
                 }
             }
             """;
-        AssertContainsDiagnostic(source, "FKF020");
+        AssertToolchainContainsDiagnostic(source, "FKF020");
     }
 
     [Fact]
@@ -86,7 +86,7 @@ public sealed class MethodShapeTests : AnalyzerTestBase
                 }
             }
             """;
-        AssertContainsDiagnostic(source, "FKF030");
+        AssertToolchainContainsDiagnostic(source, "FKF030");
     }
 
     [Fact]

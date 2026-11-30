@@ -113,7 +113,7 @@ public sealed class PolymorphicIntegrationTests : IntegrationTestBase
     }
 
     [Fact]
-    public void E2E_PolymorphicDispatch_AnalyzerAndGeneratorAgree()
+    public void E2E_PolymorphicDispatch_ReportedOnceByGenerator()
     {
         const string source = """
             using FreakyKit.Forge;
@@ -141,7 +141,9 @@ public sealed class PolymorphicIntegrationTests : IntegrationTestBase
             .Where(d => d.Severity == DiagnosticSeverity.Error && d.Id == "FKF800")
             .ToList();
 
-        Assert.NotEmpty(generatorErrors);
-        Assert.NotEmpty(analyzerErrors);
+        // FKF800 is generator-owned: reported exactly once, never also by the analyzer
+        // (which would show the user the same error twice).
+        Assert.Single(generatorErrors);
+        Assert.Empty(analyzerErrors);
     }
 }
