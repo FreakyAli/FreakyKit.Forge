@@ -69,7 +69,7 @@ Creates `PersonForges.cs` — a `[Forge]` class with `ToPersonDto(Person source)
 | `--expression` | `GenerateExpression = true`, so you also get `ToPersonDtoExpression` for `IQueryable.Select` |
 | `--collection` | `ToPersonDtoList(List<Person> source)` |
 
-The template only writes the declarations; `FreakyKit.Forge.Generator` still needs to be referenced by the project.
+The template only writes the declarations; `FreakyKit.Forge.Generator` still needs to be referenced by the project. The namespace comes from the project's `RootNamespace`; in a project that has never been built or restored, `dotnet new` can't evaluate it and falls back to `MyApp` — build once (or pass `--project <path.csproj>`) and run it again.
 
 ---
 

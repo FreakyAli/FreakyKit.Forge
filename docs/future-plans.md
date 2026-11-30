@@ -33,10 +33,11 @@ Each feature is prioritized using an **Impact × Effort** matrix:
 
 | # | Feature | Priority | Impact | Effort | Notes |
 |---|---------|----------|--------|--------|-------|
-| 10 | Generic forge methods | P3 | High | High | Type parameter support |
+| 10 | Generic forge methods | P3 | High | High | One declaration for all payload types; needs a design decision |
 | 25 | Shared member-matching model | P2 | High | High | Generator and analyzer each re-implement matching; analyzer-owned diagnostics can drift from generated output |
-
-> **Completed (removed from backlog):** #6 Polymorphic mapping, #8 Mapping profiles/inheritance (`[ForgeIncludes]`, FKF533–542), #11 CHANGELOG.md, #12 NuGet discoverability, #13 GitHub issue templates, #14 Code coverage CI, #15 Roslyn code fix providers (FKF003, FKF004, FKF002, FKF300), #17 Migration guides (AutoMapper, Mapperly, Mapster, Facet), #18 Project config files (global.json + .editorconfig), #15a Code fix providers (FKF109, FKF112, FKF525, FKF526), #16 Expand samples project (6 new samples: dictionary, projection, strict, ForgeUses, conditional, ShareReference), Orphaned attributes validation (FKF527/FKF528 now inspect forge method signatures), #21 .NET 10 benchmarks (core + 8 real-world scenarios, multi-TFM), #22 Eliminate silent skips (FKF021, FKF113, FKF204, FKF514, FKF543, FKF544, FKF808, nested FKF506), #23 Analyzer accessor-accessibility parity (FKF107/FKF108), #24 Nested forge classes in `[ForgeUses]`/`[ForgeIncludes]`, #19 `dotnet new forge-mapper` template, exhaustive flattening candidate collection, #20 EF Core integration sample, #26 unambiguous type names in generated code, #27 flattening follow-ups
+| 28 | FKF527/FKF528 detection cost | P2 | Medium | Low | Scans every syntax tree for each `[ForgeMap]`/`[ForgeIgnore]` attribute on every edit |
+| 29 | Strict mode and read-only matches | P3 | Medium | Low | Needs a decision: should `StrictMapping` fail on name matches the generator can't assign? |
+| 30 | Diagnostic message style (RS1032) | P3 | Low | Low | Seven messages are single sentences ending in a period |
 
 ---
 
@@ -46,73 +47,34 @@ Each feature is prioritized using an **Impact × Effort** matrix:
 
 **Type:** Feature — Type Parameterization
 
+**Starting point**
+
+Closed generic wrappers can be mapped with one method per payload type (`ApiResponse<PersonDto> ToPersonResponse(ApiResponse<Person> source)`); a forge method that declares its own type parameters is rejected with FKF021. This item is about a single declaration for all payload types.
+
 **Why**
 
-Users frequently need to map generic wrapper types (`Result<T>`, `ApiResponse<T>`, `PagedList<T>`) where the wrapper is the same but the payload type varies. Currently users must write a separate method for each concrete type, which is pure boilerplate.
+Projects with several payload types (`Result<T>`, `ApiResponse<T>`, `PagedList<T>`) repeat the same wrapper method once per payload. The goal is one declaration for the wrapper.
 
-**Design**
+**The design question (needs a decision before implementation)**
 
-Support type parameters on forge methods with deterministic nested type mapping discovery:
+Inside an open generic method the generator can't know which forge method maps `TIn` to `TOut` — that's only known per call site. Options:
 
-```csharp
-public static partial ApiResponse<TDto> MapResponse<TEntity, TDto>(
-    ApiResponse<TEntity> source) 
-    where TDto : class;
-// Generates:
-// if (source.Data != null)
-// {
-//     __result.Data = MapResponse<Company, CompanyDto>(source.Data);
-// }
-// __result.StatusCode = source.StatusCode;
-// __result.Message = source.Message;
-```
+- **A. Mapper delegate parameter.** `ApiResponse<TOut> Map<TIn, TOut>(ApiResponse<TIn> source, Func<TIn, TOut> map)`. The generator maps the wrapper's own members and calls `map` for every `TIn`-typed member (`Data = map(source.Data)`, `Items = source.Items.Select(map).ToList()`). Type-safe, no reflection, works with any payload mapper including lambdas; needs a new method shape (two parameters, non-void return). Not expressible as an EF projection.
+- **B. Declared instantiations.** One attribute lists the payload pairs (`[ForgeInstantiate(typeof(Person), typeof(PersonDto))]`, ...) and the generator emits a closed overload per pair. No new runtime shape and projections still work; the list has to be maintained.
+- **C. Runtime dispatch on `TIn`.** Generate a type switch over the class's forge methods. Fragile, boxes value types, and fails at runtime instead of build time — not recommended.
 
-**Type Parameter Resolution Rule (V1):**
-
-When a nested member has type `TEntity` (a type parameter), the generator:
-1. Identifies the corresponding type parameter `TDto` from the method signature
-2. Emits a call to the **same generic method** with substituted type arguments
-3. At call sites like `MapResponse<Person, PersonDto>(apiResp)`, the concrete types are `TEntity=Person, TDto=PersonDto`
-4. If nested `Data` contains a `Company`, the generator looks for a **dedicated mapper** (e.g., `MapCompany`) for `Company -> CompanyDto`
-   - If no dedicated mapper exists, emits FKF diagnostic and excludes the nested member
-   - The generated call becomes `MapCompany(nestedData)`, NOT a generic wrapper like `MapResponse<Company, CompanyDto>`
-5. Constraint validation ensures mapped types satisfy any where clauses on the dedicated mapper
-
-**Forbidden patterns** (emit diagnostics):
-- Nested member of unconstrained type parameter (no matching T_dto)
-- Type parameter used in nested forging without a paired mapping parameter
-- Circular type parameter chains
-
-This is **self-recursive generic mapping only in V1** — no discovery of unrelated generic methods.
+Recommendation: **A** for V1 (smallest surface, no attribute bookkeeping), with **B** as a follow-up if projections over generic wrappers are needed.
 
 **Complexity**
 
-High. Type parameter tracking through nested member resolution, validation of generic method availability at all instantiation points, code generation with preserved type parameter names, and circular dependency detection.
-
-**Impact**
-
-High. Enables generic mapping scenarios with zero boilerplate for wrapper types and generic DTOs.
+High. A new method shape, type-parameter tracking through member matching (including `List<TIn>` → `List<TOut>`), and diagnostics for unmapped `TIn` members, constraint mismatches, and invalid shapes.
 
 **Files to Modify**
 
-- `src/FreakyKit.Forge.Generator/ForgeGenerator.cs` — Parse type parameters, substitute in nested forge discovery, emit generic method calls with substituted type arguments
-- `src/FreakyKit.Forge.Generator/Models/ForgeMethodModel.cs` — Add `IReadOnlyList<TypeParameter> TypeParameters`, add `TypeParameter[] TypeParameterMap` for tracking TEntity↔TDto pairs
-- `src/FreakyKit.Forge.Diagnostics/ForgeDiagnostics.cs` — Diagnostics: unresolved type params, unpaired type parameters, constraint violations, missing generic overloads
-
-**Suggested Approach**
-
-1. In `ExtractMethod`, detect and parse type parameters; build TEntity↔TDto mapping from method signature
-2. In nested forge discovery, when encountering a nested member of type `TParam` (a type parameter):
-   - Look up the paired type parameter from the map (e.g., `TEntity` pairs with `TDto`)
-   - Emit a call to the same method name with substituted type arguments: `MethodName<NestedType, PairedType>(nestedMember)`
-   - Verify that overload exists (may be discovered in same pass or assumed to exist by caller)
-3. Validate type parameters satisfy where clause constraints
-4. In code generation, preserve type parameter names exactly as written in the method signature
-5. For V1, do NOT support:
-   - Cross-method generic discovery (e.g., calling a different generic method)
-   - Inference of type parameters from usage (require explicit type arguments at call sites)
-   - Partial generic application (all type parameters must be provided)
-6. Emit diagnostics: unresolved type params, unpaired type parameters, missing generic overloads, constraint violations, circular type dependencies
+- `src/FreakyKit.Forge.Generator/ForgeGenerator.cs` — method-shape detection (`IsForgeMethodShape`, `GetForgeMethodShapeViolation`), `ExtractForgeMethod`, member matching for type-parameter members
+- `src/FreakyKit.Forge.Generator/Models/ForgeMethodModel.cs` — type parameters and the mapper parameter
+- `src/FreakyKit.Forge.Diagnostics/ForgeDiagnostics.cs` — new diagnostics for generic-specific failures
+- `src/Shared/ForgeMatching.cs` — if matching of type-parameter members is shared with the analyzer
 
 ---
 
@@ -124,21 +86,17 @@ Correctness bugs and usability improvements identified through code audit. Organ
 
 **Type:** Fix — Architecture / Consistency
 
-**Status**
-
-Started: `src/Shared/ForgeMatching.cs` is linked into both the generator and the analyzer and now owns flattening resolution, matching type identity, and the `[ForgeIgnore]` side check. That fixed false FKF100/FKF110 on deep flattening. Still duplicated: member collection (accessibility, fields, `[ForgeMap]` keys), read-only/settable detection, nested-forge and converter lookup, constructor selection.
-
 **Why**
 
-The generator and the analyzer each implement member discovery and matching (accessibility, read-only detection, flattening, nested-forge lookup, constructor selection). Diagnostic ownership is now single-owner (`ForgeAnalyzer.GeneratorOwnedIds`, enforced by the analyzer test base), so users no longer see duplicates — but analyzer-owned diagnostics are still computed by the analyzer's own copy of the rules. When the copies disagree, an analyzer diagnostic can contradict the generated code. Examples found so far: setter accessibility (fixed), FKF041 init-only handling (fixed), enum → string treated as FKF200 (fixed by ownership). 
+The generator and the analyzer each have their own implementation of member collection (accessibility, fields, `[ForgeMap]` keys), read-only/settable detection, nested-forge and converter lookup, and constructor selection. Analyzer-owned diagnostics (FKF100, FKF101, FKF107, FKF108, FKF300, FKF110/FKF111) are computed from the analyzer's copy, so whenever the two copies disagree a diagnostic can contradict the generated code. `src/Shared/ForgeMatching.cs` (linked into both) is where shared rules go.
 
 **Design**
 
-Move member collection and matching into a shared, Roslyn-only library (or a shared source-included file) used by both the generator and the analyzer. The matcher returns a per-member decision record (mapped / flattened / skipped + reason). The generator turns decisions into code; the analyzer turns skip decisions into its diagnostics. Decisions come from one implementation, so they can't disagree.
+Move each remaining matching step into `src/Shared/ForgeMatching.cs` (source-included into both projects — analyzers can't easily share a runtime dependency). The matcher returns a per-member decision record (mapped / flattened / skipped + reason). The generator turns decisions into code; the analyzer turns skip decisions into its diagnostics. Decisions come from one implementation, so they can't disagree.
 
 **Complexity**
 
-High. Touches most of the analyzer and the generator's extraction phase. Do it incrementally: member collection first, then matching, then flattening.
+High. Touches most of the analyzer and the generator's extraction phase. Do it incrementally, one step per change: member collection (accessibility, fields, `[ForgeMap]` keys) and read-only/settable detection, then nested-forge and converter lookup, then constructor selection.
 
 **Impact**
 
@@ -149,5 +107,62 @@ High. Removes the whole class of "the diagnostic says X but the generated code d
 - `src/Shared/ForgeMatching.cs` — move the remaining matching steps here
 - `src/FreakyKit.Forge.Generator/ForgeGenerator.cs` — extraction uses the matcher
 - `src/FreakyKit.Forge.Analyzers/ForgeAnalyzer.cs` — `CollectMembers`, `AnalyzeMemberMatching`, `NestedForgeExists` replaced by shared calls
+
+---
+
+### 28. FKF527/FKF528 Detection Cost — `P2`
+
+**Type:** Fix — Performance
+
+**Why**
+
+The FKF527 (`[ForgeMap]` has no effect) and FKF528 (`[ForgeIgnore]` has no effect) checks run in the generator's per-attribute pipelines. For each attributed member, `GetForgeTypeUsage` walks every syntax tree in the compilation and binds every class to find forge methods. Those transforms re-run on every edit, so the cost is attributes × files per keystroke — noticeable in large solutions with many annotated DTOs, and at odds with the incremental-caching work.
+
+**Design**
+
+Build the "which types are used as a forge source/destination" set once per compilation (a `CompilationProvider`-derived step, or reuse the forge-class pipeline's output), and combine the attribute pipelines with it so each attribute is a set lookup. Keep the outputs equatable so unchanged attributes stay cached.
+
+**Files to Modify**
+
+- `src/FreakyKit.Forge.Generator/ForgeGenerator.cs` — `DetectForgeMapOnSourceMember`, `DetectForgeIgnoreOnSourceMember`, `GetForgeTypeUsage`, the two pipelines in `Initialize`
+- `tests/FreakyKit.Forge.Generator.Tests/IncrementalCachingTests.cs` — caching assertions for the attribute pipelines
+
+---
+
+### 29. Strict Mode and Read-Only Matches — `P3`
+
+**Type:** Fix — Behavior (needs a decision)
+
+**Why**
+
+`StrictMapping = true` turns unmapped members into errors (FKF110/FKF111). A destination member that matches a source member by name but can't be assigned — get-only, `private set`, init-only in an update method — is reported as FKF107 (Info) and is *not* escalated, so strict mode passes even though that member is never mapped. That's consistent across get-only and `private set` today, but it's arguably not what "strict" promises.
+
+**Design options**
+
+- Escalate FKF107 to an error under `StrictMapping` (new strict-mode ID, like FKF110/FKF111).
+- Keep current behavior and document it in the strict-mode section.
+
+**Files to Modify**
+
+- `src/FreakyKit.Forge.Analyzers/ForgeAnalyzer.cs` — `AnalyzeMemberMatching` (FKF107 branch)
+- `src/FreakyKit.Forge.Diagnostics/ForgeDiagnostics.cs`, `docs/diagnostics.md` — if a new strict-mode diagnostic is added
+
+---
+
+### 30. Diagnostic Message Style (RS1032) — `P3`
+
+**Type:** Fix — Diagnostic Text
+
+**Why**
+
+Building `FreakyKit.Forge.Diagnostics` reports RS1032 for seven descriptors (FKF505, FKF800–FKF804, FKF806): single-sentence messages that end in a period. It's cosmetic, but it keeps the build output noisy and the messages inconsistent with the rest.
+
+**Design**
+
+Drop the trailing period (or make them two sentences). Message text changes are user-visible, so do it in one release and note it in the CHANGELOG; check tests that assert message text.
+
+**Files to Modify**
+
+- `src/FreakyKit.Forge.Diagnostics/ForgeDiagnostics.cs`, `docs/diagnostics.md`, `docs/attributes.md` (polymorphic table)
 
 ---
