@@ -497,4 +497,71 @@ public sealed class CombinationRuntimeTests : RuntimeScenarioTestBase
             """);
         Assert.Equal("Oslo|0150", result);
     }
+
+    [Fact]
+    public void Flattening_SelfReferentialPath()
+    {
+        var result = RunScenario("""
+            using FreakyKit.Forge;
+            namespace S
+            {
+                public class Node    { public string Name { get; set; } = ""; public Node? Parent { get; set; } }
+                public class NodeDto { public string Name { get; set; } = ""; public string? ParentName { get; set; } public string? ParentParentName { get; set; } }
+
+                [Forge]
+                public static partial class Forges
+                {
+                    [ForgeMethod(AllowFlattening = true)]
+                    public static partial NodeDto ToDto(Node source);
+                }
+
+                public static class Scenario
+                {
+                    public static string Run()
+                    {
+                        var leaf = new Node { Name = "leaf", Parent = new Node { Name = "mid", Parent = new Node { Name = "root" } } };
+                        var orphan = new Node { Name = "solo" };
+                        var a = Forges.ToDto(leaf);
+                        var b = Forges.ToDto(orphan);
+                        return $"{a.ParentName}|{a.ParentParentName}|{b.ParentName ?? "-"}|{b.ParentParentName ?? "-"}";
+                    }
+                }
+            }
+            """);
+        Assert.Equal("mid|root|-|-", result);
+    }
+
+    [Fact]
+    public void Flattening_ValueTypeLeafThroughNullableReference_MethodAndExpression()
+    {
+        var result = RunScenario("""
+            using FreakyKit.Forge;
+            namespace S
+            {
+                public class Address { public int ZipCode { get; set; } public string City { get; set; } = ""; }
+                public class Person  { public Address? Address { get; set; } }
+                public class PersonDto { public int AddressZipCode { get; set; } public int? AddressZipCodeOrNull { get; set; } public string AddressCity { get; set; } = ""; }
+
+                [Forge]
+                public static partial class Forges
+                {
+                    [ForgeMethod(AllowFlattening = true, GenerateExpression = true)]
+                    public static partial PersonDto ToDto(Person source);
+                }
+
+                public static class Scenario
+                {
+                    public static string Run()
+                    {
+                        var compiled = Forges.ToDtoExpression.Compile();
+                        var full = new Person { Address = new Address { ZipCode = 1234, City = "Graz" } };
+                        var none = new Person { Address = null };
+                        string Show(PersonDto d) => $"{d.AddressZipCode}/{d.AddressCity ?? "<null>"}";
+                        return $"{Show(Forges.ToDto(full))}|{Show(compiled(full))}|{Show(Forges.ToDto(none))}|{Show(compiled(none))}";
+                    }
+                }
+            }
+            """);
+        Assert.Equal("1234/Graz|1234/Graz|0/<null>|0/<null>", result);
+    }
 }

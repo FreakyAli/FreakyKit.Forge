@@ -15,9 +15,15 @@ Error-severity diagnostics block generation entirely for the affected forge clas
 
 The generator and the analyzer never report the same diagnostic. The generator owns the diagnostics it must evaluate to decide whether (and what) to generate — shape/overload errors, type mismatches, construction errors, polymorphic validation, and the generation-time info/warnings (see [analyzer.md](analyzer.md#diagnostic-ownership) for the list). The analyzer owns declaration-level checks the generator never sees, such as orphan bodied partials (FKF020), explicit-mode and private-method filtering, and unmatched members (FKF100/FKF101).
 
+### Shared matching rules
+
+Flattening resolution, type identity for matching, and the `[ForgeIgnore]` side check live in `src/Shared/ForgeMatching.cs`, compiled into both the generator and the analyzer (linked source). Change matching behavior there, not in a private copy, so the analyzer's diagnostics keep agreeing with the generated code.
+
 ### Usings in generated code
 
-The generated file refers to types by their short names (`new PersonDto()`), so it needs the same namespaces in scope as your code. It carries over the `using` directives from the file(s) declaring the forge class — file-level ones at the top, namespace-level ones inside the generated namespace block — and adds a `using` for the namespace of every type the generated code names (forge method parameter/return types, their type arguments, and their members' types). Entities, DTOs, and mappers can live in different namespaces without extra setup. The one case this doesn't cover is two referenced types with the same short name in different namespaces.
+The generated file refers to types by their short names (`new PersonDto()`), so it needs the same namespaces in scope as your code. It carries over the `using` directives from the file(s) declaring the forge class — file-level ones at the top, namespace-level ones inside the generated namespace block — and adds a `using` for the namespace of every type the generated code names (forge method parameter/return types, their type arguments, and their members' types). Entities, DTOs, and mappers can live in different namespaces without extra setup.
+
+Short names stay short whenever they're unambiguous. A type is written with its `global::` name instead when its short name would be ambiguous in the generated file — another referenced type shares it (`Shop.Data.Order` and `Shop.Contracts.Order`), another accessible type with that name lives in a namespace the file imports, or a copied `using` alias claims it — and always when it's a nested type (`Models.PersonDto`). Generated code that doesn't hit any of these is unchanged.
 
 ### Incremental caching
 

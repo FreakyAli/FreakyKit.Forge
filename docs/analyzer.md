@@ -10,6 +10,10 @@ FKF030, FKF040, FKF041, FKF105, FKF200, FKF201, FKF203, FKF400, FKF401, FKF500, 
 
 The list lives in `ForgeAnalyzer.GeneratorOwnedIds`. The analyzer test base runs the generator alongside the analyzer on every test source and fails if any diagnostic ID comes from both. Both ship together — installing `FreakyKit.Forge.Generator` brings the analyzer — so every diagnostic reaches you either way.
 
+## Shared matching rules
+
+Rules that decide whether or how a member maps are implemented once in `src/Shared/ForgeMatching.cs`, a source file compiled into both the analyzer and the generator. Today that covers flattening (path resolution, inherited properties, `[ForgeIgnore]` on the source side, nullable-annotation-insensitive type comparison), so the analyzer's FKF100/FKF043/FKF110 decisions about flattened members always match what the generator produced. Other matching steps still have separate implementations; moving them is tracked as #25 in the plan.
+
 ## What It Checks
 
 The analyzer validates every `[Forge]`-decorated static partial class and its forge methods.

@@ -34,11 +34,9 @@ Each feature is prioritized using an **Impact × Effort** matrix:
 | # | Feature | Priority | Impact | Effort | Notes |
 |---|---------|----------|--------|--------|-------|
 | 10 | Generic forge methods | P3 | High | High | Type parameter support |
-| 26 | Fully qualified type names in generated code | P2 | Medium | Medium | Short names + copied usings break on same-named types in different namespaces |
-| 27 | Flattening follow-ups | P3 | Low | Low | Silent skip on self-referential paths; FKF531 level count; FKF106 alongside FKF530 |
 | 25 | Shared member-matching model | P2 | High | High | Generator and analyzer each re-implement matching; analyzer-owned diagnostics can drift from generated output |
 
-> **Completed (removed from backlog):** #6 Polymorphic mapping, #8 Mapping profiles/inheritance (`[ForgeIncludes]`, FKF533–542), #11 CHANGELOG.md, #12 NuGet discoverability, #13 GitHub issue templates, #14 Code coverage CI, #15 Roslyn code fix providers (FKF003, FKF004, FKF002, FKF300), #17 Migration guides (AutoMapper, Mapperly, Mapster, Facet), #18 Project config files (global.json + .editorconfig), #15a Code fix providers (FKF109, FKF112, FKF525, FKF526), #16 Expand samples project (6 new samples: dictionary, projection, strict, ForgeUses, conditional, ShareReference), Orphaned attributes validation (FKF527/FKF528 now inspect forge method signatures), #21 .NET 10 benchmarks (core + 8 real-world scenarios, multi-TFM), #22 Eliminate silent skips (FKF021, FKF113, FKF204, FKF514, FKF543, FKF544, FKF808, nested FKF506), #23 Analyzer accessor-accessibility parity (FKF107/FKF108), #24 Nested forge classes in `[ForgeUses]`/`[ForgeIncludes]`, #19 `dotnet new forge-mapper` template, exhaustive flattening candidate collection, #20 EF Core integration sample
+> **Completed (removed from backlog):** #6 Polymorphic mapping, #8 Mapping profiles/inheritance (`[ForgeIncludes]`, FKF533–542), #11 CHANGELOG.md, #12 NuGet discoverability, #13 GitHub issue templates, #14 Code coverage CI, #15 Roslyn code fix providers (FKF003, FKF004, FKF002, FKF300), #17 Migration guides (AutoMapper, Mapperly, Mapster, Facet), #18 Project config files (global.json + .editorconfig), #15a Code fix providers (FKF109, FKF112, FKF525, FKF526), #16 Expand samples project (6 new samples: dictionary, projection, strict, ForgeUses, conditional, ShareReference), Orphaned attributes validation (FKF527/FKF528 now inspect forge method signatures), #21 .NET 10 benchmarks (core + 8 real-world scenarios, multi-TFM), #22 Eliminate silent skips (FKF021, FKF113, FKF204, FKF514, FKF543, FKF544, FKF808, nested FKF506), #23 Analyzer accessor-accessibility parity (FKF107/FKF108), #24 Nested forge classes in `[ForgeUses]`/`[ForgeIncludes]`, #19 `dotnet new forge-mapper` template, exhaustive flattening candidate collection, #20 EF Core integration sample, #26 unambiguous type names in generated code, #27 flattening follow-ups
 
 ---
 
@@ -122,55 +120,17 @@ High. Enables generic mapping scenarios with zero boilerplate for wrapper types 
 
 Correctness bugs and usability improvements identified through code audit. Organized by subsystem.
 
-### 26. Fully Qualified Type Names in Generated Code — `P2`
-
-**Type:** Fix — Code Generation
-
-**Why**
-
-Generated code names types by their short name (`new PersonDto()`, `ToDto(Person source)`). The generator now copies the forge file's usings and imports the namespace of every type it names, which covers the usual layout (entities, DTOs, and mappers in different namespaces). It still fails when two types the generated code names share a short name in different namespaces (`Shop.Data.Order` and `Shop.Dtos.Order`) — the short name is ambiguous (CS0104) even though the user's own code may disambiguate with an alias.
-
-**Design**
-
-Emit `global::`-qualified names (`SymbolDisplayFormat.FullyQualifiedFormat`) everywhere the generated code names a type: method signatures, constructions, casts, collection fallbacks, inlined expression bodies, extension methods. Store the qualified name in the models next to (or instead of) the short name.
-
-**Complexity**
-
-Medium. Mechanical, but touches most codegen paths and changes the text of generated code, so many substring tests and every snapshot need updating.
-
-**Files to Modify**
-
-- `src/FreakyKit.Forge.Generator/ForgeGenerator.cs` and models — qualified names in codegen
-- Generator tests and snapshots
-
----
-
-### 27. Flattening Follow-Ups — `P3`
-
-**Type:** Fix — Diagnostics / Edge Cases
-
-**Why**
-
-Found while reworking flattening candidate collection:
-- **Silent skip on self-referential paths.** The cycle guard skips any path through the same type twice without a diagnostic, so `ParentParentName` over `Node.Parent.Parent.Name` maps nothing. The guard isn't needed for termination (the remaining key shrinks at every step) — remove it or report the skip.
-- **FKF531 level count.** The message reports one more level than the docs describe (says "4 levels" for `Address.Coords.Point.Code`; docs say 3).
-- **FKF106 alongside FKF530.** FKF106 ("mapped via flattening") is emitted even when FKF530 blocks generation.
-- **`?? default!` on non-nullable strings** in flattened expressions still yields null; it's a no-op.
-
-**Files to Modify**
-
-- `src/FreakyKit.Forge.Generator/ForgeGenerator.cs` — `CollectFlatteningCandidates`, flattening caller block
-- `tests/FreakyKit.Forge.Generator.Tests/FlatteningGeneratorTests.cs`
-
----
-
 ### 25. Shared Member-Matching Model — `P2`
 
 **Type:** Fix — Architecture / Consistency
 
+**Status**
+
+Started: `src/Shared/ForgeMatching.cs` is linked into both the generator and the analyzer and now owns flattening resolution, matching type identity, and the `[ForgeIgnore]` side check. That fixed false FKF100/FKF110 on deep flattening. Still duplicated: member collection (accessibility, fields, `[ForgeMap]` keys), read-only/settable detection, nested-forge and converter lookup, constructor selection.
+
 **Why**
 
-The generator and the analyzer each implement member discovery and matching (accessibility, read-only detection, flattening, nested-forge lookup, constructor selection). Diagnostic ownership is now single-owner (`ForgeAnalyzer.GeneratorOwnedIds`, enforced by the analyzer test base), so users no longer see duplicates — but analyzer-owned diagnostics are still computed by the analyzer's own copy of the rules. When the copies disagree, an analyzer diagnostic can contradict the generated code. Examples found so far: setter accessibility (fixed), FKF041 init-only handling (fixed), enum → string treated as FKF200 (fixed by ownership). Flattening is a known remaining risk: the analyzer's `CanFlatten` is a simplified version of the generator's recursive resolver, so FKF100 can disagree with what was generated.
+The generator and the analyzer each implement member discovery and matching (accessibility, read-only detection, flattening, nested-forge lookup, constructor selection). Diagnostic ownership is now single-owner (`ForgeAnalyzer.GeneratorOwnedIds`, enforced by the analyzer test base), so users no longer see duplicates — but analyzer-owned diagnostics are still computed by the analyzer's own copy of the rules. When the copies disagree, an analyzer diagnostic can contradict the generated code. Examples found so far: setter accessibility (fixed), FKF041 init-only handling (fixed), enum → string treated as FKF200 (fixed by ownership). 
 
 **Design**
 
@@ -186,8 +146,8 @@ High. Removes the whole class of "the diagnostic says X but the generated code d
 
 **Files to Modify**
 
-- New shared matcher (e.g. `src/FreakyKit.Forge.Matching/` source-included into both, since analyzers can't easily share runtime dependencies)
+- `src/Shared/ForgeMatching.cs` — move the remaining matching steps here
 - `src/FreakyKit.Forge.Generator/ForgeGenerator.cs` — extraction uses the matcher
-- `src/FreakyKit.Forge.Analyzers/ForgeAnalyzer.cs` — `CollectMembers`, `AnalyzeMemberMatching`, `CanFlatten` replaced by matcher calls
+- `src/FreakyKit.Forge.Analyzers/ForgeAnalyzer.cs` — `CollectMembers`, `AnalyzeMemberMatching`, `NestedForgeExists` replaced by shared calls
 
 ---

@@ -848,10 +848,12 @@ src/
   FreakyKit.Forge.CodeFixes/    # Code fix providers (packed into Analyzers NuGet)
   FreakyKit.Forge.Diagnostics/  # Shared diagnostic descriptors (NuGet: FreakyKit.Forge.Diagnostics)
   FreakyKit.Forge.Conventions/  # Optional naming conventions (NuGet: FreakyKit.Forge.Conventions)
+  FreakyKit.Forge.Templates/    # `dotnet new forge-mapper` template (NuGet: FreakyKit.Forge.Templates)
+  Shared/                       # Matching rules compiled into both the generator and the analyzer
 tests/
-  FreakyKit.Forge.Analyzers.Tests/   # 203 tests
-  FreakyKit.Forge.Generator.Tests/   # 510 tests
-  FreakyKit.Forge.Integration.Tests/ # 105 tests — incl. Runtime/: generated mappers compiled, loaded, and executed
+  FreakyKit.Forge.Analyzers.Tests/   # 205 tests
+  FreakyKit.Forge.Generator.Tests/   # 513 tests
+  FreakyKit.Forge.Integration.Tests/ # 113 tests — incl. Runtime/: generated mappers compiled, loaded, and executed
   FreakyKit.Forge.EFCore.Tests/      # 9 tests — projection expressions verified against real EF Core 8 + Sqlite
 samples/
   FreakyKit.Forge.Samples/           # console samples for each feature

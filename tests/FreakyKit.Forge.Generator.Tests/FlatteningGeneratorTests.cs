@@ -897,4 +897,49 @@ public sealed class FlatteningGeneratorTests : GeneratorTestBase
 
         Assert.Contains("__result.AddressCity = source.Address?.City", AssertSingleGeneratedFile(result));
     }
+
+    [Fact]
+    public void FKF531_ReportsNavigationLevels()
+    {
+        // Address.Coords.Point.Code = 3 levels of navigation (documented as "3+ levels")
+        var result = RunGenerator(FlatteningSource("""
+            public class GeoPoint { public string Code { get; set; } = ""; }
+            public class Coordinates { public GeoPoint Point { get; set; } = new(); }
+            public class Address { public Coordinates Coords { get; set; } = new(); }
+            public class Source { public Address Address { get; set; } = new(); }
+            """, "string AddressCoordsPointCode"));
+
+        var diag = Assert.Single(result.Diagnostics, d => d.Id == "FKF531");
+        Assert.Contains("with 3 levels", diag.GetMessage());
+    }
+
+    [Fact]
+    public void FKF106_NotEmitted_AlongsideFKF530()
+    {
+        var result = RunGenerator(FlatteningSource("""
+            public class Address { public string CityName { get; set; } = ""; }
+            public class AddressCity { public string Name { get; set; } = ""; }
+            public class Source
+            {
+                public Address Address { get; set; } = new();
+                public AddressCity AddressCity { get; set; } = new();
+            }
+            """, "string AddressCityName"));
+
+        Assert.Contains(result.Diagnostics, d => d.Id == "FKF530");
+        Assert.DoesNotContain(result.Diagnostics, d => d.Id == "FKF106");
+    }
+
+    [Fact]
+    public void Flattening_ReferenceDestination_NoNoOpCoalesce()
+    {
+        var result = RunGenerator(FlatteningSource("""
+            public class Address { public string City { get; set; } = ""; }
+            public class Source { public Address? Address { get; set; } }
+            """, "string AddressCity"));
+
+        var generated = AssertSingleGeneratedFile(result);
+        Assert.Contains("__result.AddressCity = source.Address?.City;", generated);
+        Assert.DoesNotContain("?? default", generated);
+    }
 }

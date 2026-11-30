@@ -47,8 +47,7 @@ flattened from `Order.Customer`, which becomes a join, and the `OrderStatus` enu
 string:
 
 ```sql
-SELECT "o"."Id", "o"."PlacedAt", "o"."Status",
-       COALESCE("c"."Name", NULL) AS "CustomerName", COALESCE("c"."Email", NULL) AS "CustomerEmail"
+SELECT "o"."Id", "o"."PlacedAt", "o"."Status", "c"."Name", "c"."Email"
 FROM "Orders" AS "o"
 INNER JOIN "Customers" AS "c" ON "o"."CustomerId" = "c"."Id"
 ORDER BY "o"."PlacedAt"

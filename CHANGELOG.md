@@ -30,6 +30,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The analyzer reported a false FKF100 warning for every member mapped by flattening more than one level deep (e.g. `AddressCoordsLat` from `Address.Coords.Lat`), and with `StrictMapping = true` a false FKF110 *error* that failed the build. Flattening is now resolved by one shared implementation (`src/Shared/ForgeMatching.cs`) compiled into both the generator and the analyzer, so they can't disagree
+- Flattening through a self-referencing type works (`ParentName`, `ParentParentName` over `Node.Parent`); a cycle guard silently skipped any path that revisited a type, even one level deep
+- Flattening a value-type leaf through a nullable reference (`int AddressZipCode` from `Address?.ZipCode`) with `GenerateExpression = true` no longer fails to compile (CS0019)
+- Flattened reference-type members no longer get a no-op `?? default!`, which EF translated into `COALESCE(x, NULL)` noise in SQL
+- FKF531 reports the number of navigation levels (3 for `Address.Coords.Point.Code`), matching the docs; FKF106 is no longer emitted alongside the FKF530 error
+- Generated code names a type `global::`-qualified when its short name would be ambiguous (e.g. `Shop.Data.Order` and `Shop.Contracts.Order` in one mapping, or a same-named type in an imported namespace) and for nested types (`Models.PersonDto`). Previously these failed with CS0104/CS0246. Unambiguous names stay short, so other generated code is unchanged
+- `[ForgeMap(DefaultValue = SomeEnum.Member)]` works for members other than the first: the fallback was emitted as the underlying integer, which only converts implicitly when it is 0 (CS0029)
+- `float`/`double`/`decimal` `DefaultValue` literals are generated with invariant culture; on machines using ',' as the decimal separator they were emitted as `1,5d` and failed to compile
 - Generated code no longer fails with CS0246 when entities, DTOs, and the forge class are in different namespaces: the generated file carries over the forge file's `using` directives and imports the namespaces of the types it names
 - Expression projections no longer wrap collection members in a null check. EF couldn't translate it, so it fetched every child column client-side and joined the child table twice (N² rows). The imperative method keeps its null check
 - Flattening follows inherited properties (e.g. `City` declared on a base class of `Address`); previously they were silently skipped and the destination stayed empty. The analyzer's flattening check (FKF100/FKF043) matches

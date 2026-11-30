@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
 using FreakyKit.Forge.Diagnostics;
+using FreakyKit.Forge.Shared;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
@@ -1477,42 +1478,17 @@ public sealed class ForgeAnalyzer : DiagnosticAnalyzer
         return false;
     }
 
+    /// <summary>
+    /// Whether the generator will map this destination member via flattening — the same shared resolver
+    /// the generator uses (<see cref="ForgeMatching.ResolveFlattening"/>), so FKF100/FKF043/FKF110 agree with
+    /// the generated code (deep paths, inherited properties, [ForgeIgnore], nullable annotations).
+    /// An ambiguous or depth-exceeded member isn't mapped; the generator reports FKF530/FKF532 for it.
+    /// </summary>
     private static bool CanFlatten(INamedTypeSymbol sourceType, string destKeyLower, ITypeSymbol destMemberType, out string? sourceNavKey)
     {
-        sourceNavKey = null;
-        foreach (var member in MembersIncludingInherited(sourceType))
-        {
-            if (member.IsStatic || member.DeclaredAccessibility == Accessibility.Private) continue;
-            if (member is not IPropertySymbol prop || prop.IsIndexer) continue;
-
-            var prefixLower = prop.Name.ToLowerInvariant();
-            if (!destKeyLower.StartsWith(prefixLower) || destKeyLower.Length <= prefixLower.Length)
-                continue;
-
-            var remainder = destKeyLower.Substring(prefixLower.Length);
-            if (prop.Type is INamedTypeSymbol nestedType)
-            {
-                foreach (var nestedMember in MembersIncludingInherited(nestedType))
-                {
-                    if (nestedMember.IsStatic || nestedMember.DeclaredAccessibility == Accessibility.Private) continue;
-                    if (nestedMember is IPropertySymbol nestedProp &&
-                        nestedProp.Name.ToLowerInvariant() == remainder &&
-                        TypeIdentity(nestedProp.Type) == TypeIdentity(destMemberType))
-                    {
-                        sourceNavKey = prefixLower;
-                        return true;
-                    }
-                }
-            }
-        }
-        return false;
-    }
-
-    private static IEnumerable<ISymbol> MembersIncludingInherited(INamedTypeSymbol type)
-    {
-        for (var current = type; current != null && current.SpecialType != SpecialType.System_Object; current = current.BaseType)
-            foreach (var member in current.GetMembers())
-                yield return member;
+        var r = ForgeMatching.ResolveFlattening(sourceType, destKeyLower, destMemberType, sourceParamName: "source");
+        sourceNavKey = r.Resolved ? r.FirstSegment?.ToLowerInvariant() : null;
+        return r.Resolved;
     }
 
     private static bool NestedForgeExists(INamedTypeSymbol forgeClass, ITypeSymbol sourceType, ITypeSymbol destType)
@@ -1634,15 +1610,8 @@ public sealed class ForgeAnalyzer : DiagnosticAnalyzer
         return key;
     }
 
-    private static readonly SymbolDisplayFormat TypeIdentityFormat =
-        SymbolDisplayFormat.CSharpErrorMessageFormat.RemoveMiscellaneousOptions(
-            SymbolDisplayMiscellaneousOptions.IncludeNullableReferenceTypeModifier);
-
-    /// <summary>
-    /// Type key for matching that ignores nullable reference annotations (Address? == Address), matching
-    /// the generator. Nullable value types (int?) stay distinct.
-    /// </summary>
-    private static string TypeIdentity(ITypeSymbol type) => type.ToDisplayString(TypeIdentityFormat);
+    /// <summary>Type key for matching (ignores nullable reference annotations), shared with the generator.</summary>
+    private static string TypeIdentity(ITypeSymbol type) => ForgeMatching.TypeIdentity(type);
 
     private static bool IsMemberAccessibleFromStaticContext(ISymbol member, IAssemblySymbol? forgeAssembly)
     {
@@ -1685,19 +1654,7 @@ public sealed class ForgeAnalyzer : DiagnosticAnalyzer
         => member.GetAttributes().Any(a =>
             IsForgeAttribute(a, "FreakyKit.Forge.ForgeIgnoreAttribute"));
 
-    private static bool ShouldIgnoreMember(ISymbol member, bool isSourceSide)
-    {
-        var attr = member.GetAttributes()
-            .FirstOrDefault(a => IsForgeAttribute(a, "FreakyKit.Forge.ForgeIgnoreAttribute"));
-        if (attr == null) return false;
-
-        var sideArg = attr.NamedArguments.FirstOrDefault(a => a.Key == "Side");
-        int side = sideArg.Key != null && sideArg.Value.Value is int sv ? sv : 0;
-
-        return side == 0
-            || (side == 1 && isSourceSide)
-            || (side == 2 && !isSourceSide);
-    }
+    private static bool ShouldIgnoreMember(ISymbol member, bool isSourceSide) => ForgeMatching.IsIgnored(member, isSourceSide);
 
     private static string? GetForgeMapName(ISymbol member)
     {

@@ -653,4 +653,51 @@ public sealed class NewMemberDiagnosticsTests : AnalyzerTestBase
         AssertNotContainsDiagnostic(source, "FKF100");
         AssertNotContainsDiagnostic(source, "FKF043");
     }
+
+    [Fact]
+    public void FKF100_NotEmitted_ForDeepFlattening()
+    {
+        const string source = """
+            using FreakyKit.Forge;
+            namespace TestNs
+            {
+                public class Point { public double Lat { get; set; } }
+                public class Address { public Point Coords { get; set; } = new(); }
+                public class Source { public Address Address { get; set; } = new(); }
+                public class Dest { public double AddressCoordsLat { get; set; } }
+                [Forge]
+                public static partial class MyForges
+                {
+                    [ForgeMethod(AllowFlattening = true)]
+                    public static partial Dest ToDest(Source source);
+                }
+            }
+            """;
+        AssertNotContainsDiagnostic(source, "FKF100");
+        AssertNotContainsDiagnostic(source, "FKF043");
+    }
+
+    [Fact]
+    public void FKF110_NotEmitted_ForDeepFlatteningInStrictMode()
+    {
+        // StrictMapping must not fail the build over a member the generator maps via deep flattening
+        const string source = """
+            using FreakyKit.Forge;
+            namespace TestNs
+            {
+                public class Point { public double Lat { get; set; } }
+                public class Address { public Point Coords { get; set; } = new(); }
+                public class Source { public Address Address { get; set; } = new(); }
+                public class Dest { public double AddressCoordsLat { get; set; } }
+                [Forge]
+                public static partial class MyForges
+                {
+                    [ForgeMethod(AllowFlattening = true, StrictMapping = true)]
+                    public static partial Dest ToDest(Source source);
+                }
+            }
+            """;
+        AssertNotContainsDiagnostic(source, "FKF110");
+        AssertNotContainsDiagnostic(source, "FKF111");
+    }
 }

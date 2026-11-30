@@ -58,4 +58,9 @@
           Visible="false" />
   </ItemGroup>
 
+  <!-- Matching rules shared with the analyzer/generator so their decisions can't diverge -->
+  <ItemGroup>
+    <Compile Include="..\Shared\**\*.cs" LinkBase="Shared" />
+  </ItemGroup>
+
 </Project>

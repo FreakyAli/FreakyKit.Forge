@@ -128,7 +128,7 @@ With `AllowFlattening = true`, unmatched destination members are matched by deco
 
 ## Nested Forging
 
-With `AllowNestedForging = true`, type-mismatched members are converted by calling another forge method in the same class (or included via `[ForgeUses]`). Nullable reference annotations are ignored when matching (`Address?` uses a method taking `Address`; `List<Address?>` works). Flattening follows inherited properties. Entities, DTOs, and mappers can live in different namespaces — the generated file copies the forge file's usings. Null-safe: `source.X != null ? Convert(source.X) : null`.
+With `AllowNestedForging = true`, type-mismatched members are converted by calling another forge method in the same class (or included via `[ForgeUses]`). Nullable reference annotations are ignored when matching (`Address?` uses a method taking `Address`; `List<Address?>` works). Flattening follows inherited properties. Entities, DTOs, and mappers can live in different namespaces — the generated file copies the forge file's usings, and types whose short names would be ambiguous (e.g. `Data.Order` vs `Contracts.Order`) or nested types are written `global::`-qualified. Null-safe: `source.X != null ? Convert(source.X) : null`.
 
 ## Collection Mapping
 

@@ -6,6 +6,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using FreakyKit.Forge.Diagnostics;
 using FreakyKit.Forge.Generator.Models;
+using FreakyKit.Forge.Shared;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
@@ -378,6 +379,31 @@ public sealed class ForgeGenerator : IIncrementalGenerator
         var forgeIncludesErrors = forgeIncludesDiags.Any(d => d.Severity == DiagnosticSeverity.Error);
         if (forgeIncludesErrors)
             return new ForgeClassResult(null, diagnostics, hasErrors: true);
+
+        // Types whose short names would be ambiguous in the generated file get qualified names.
+        // Cleared in the finally below; nothing after this point may return without it.
+        s_qualifiedTypeKeys = ComputeAmbiguousTypeKeys(type, forgeMethods, ctx.SemanticModel.Compilation, ct);
+        try
+        {
+        return ExtractForgeClassModels(ctx, ct, type, diagnostics, forgeMethods, includedForgeClasses, includedProfileClasses, generateExtensionMethods);
+        }
+        finally
+        {
+            s_qualifiedTypeKeys = null;
+        }
+    }
+
+    private static ForgeClassResult ExtractForgeClassModels(
+        GeneratorAttributeSyntaxContext ctx,
+        System.Threading.CancellationToken ct,
+        INamedTypeSymbol type,
+        List<DiagnosticInfo> diagnostics,
+        List<IMethodSymbol> forgeMethods,
+        IReadOnlyList<string> includedForgeClasses,
+        IReadOnlyList<string> includedProfileClasses,
+        bool generateExtensionMethods)
+    {
+        bool hasErrors = false;
 
         // Extract each forge method model, keeping paired with its IMethodSymbol
         var methodModels = new List<ForgeMethodModel>();
@@ -829,13 +855,16 @@ public sealed class ForgeGenerator : IIncrementalGenerator
                             key,
                             flatteningPath ?? "unknown"));
                     }
-
-                    diagnostics.Add(DiagnosticInfo.Create(
-                        ForgeDiagnostics.FlattenedMapping,
-                        GetSafeLocation(method),
-                        destMember.Name,
-                        sourceType.Name,
-                        flattenExpr.Replace($"{srcParamName}.", "")));
+                    else
+                    {
+                        // FKF106 only when the mapping is actually generated (FKF530 is an error)
+                        diagnostics.Add(DiagnosticInfo.Create(
+                            ForgeDiagnostics.FlattenedMapping,
+                            GetSafeLocation(method),
+                            destMember.Name,
+                            sourceType.Name,
+                            flattenExpr.Replace($"{srcParamName}.", "")));
+                    }
 
                     // FKF531: Emit info diagnostic if flattening depth >= threshold
                     if (flatteningDepth >= FlatteningDiagnosticThreshold)
@@ -844,18 +873,18 @@ public sealed class ForgeGenerator : IIncrementalGenerator
                             ForgeDiagnostics.DeepFlatteningDetected,
                             GetSafeLocation(method),
                             destMember.Name,
-                            flatteningDepth + 1,
+                            flatteningDepth,   // levels of navigation: Address.Coords.Point.Code = 3
                             flatteningPath ?? flattenExpr.Replace($"{srcParamName}.", "")));
                     }
 
-                    // If the flattened expression has nullable intermediates (contains `?.`)
-                    // but the destination type is non-nullable, wrap with null coalescing
+                    // A `?.` chain ending in a non-nullable value type yields Nullable<T>; coalesce it back to
+                    // T for a non-nullable value-type destination. Reference-type destinations take the chain
+                    // as-is (coalescing a reference to `default` is a no-op).
+                    bool valueTypeDest = destMember.Type.IsValueType
+                        && destMember.Type.OriginalDefinition.SpecialType != SpecialType.System_Nullable_T;
                     string finalFlattenExpr = flattenExpr;
-                    if (flattenExpr.Contains("?.") && destMember.Type.NullableAnnotation == NullableAnnotation.NotAnnotated)
-                    {
-                        // Coalesce to default value for the destination type
-                        finalFlattenExpr = $"({flattenExpr}) ?? default!";
-                    }
+                    if (flattenExpr.Contains("?.") && valueTypeDest)
+                        finalFlattenExpr = $"({flattenExpr}) ?? default";
 
                     // Expression-tree form: convert null-conditional (`source.Address?.City`) to a
                     // ternary (`source.Address == null ? null : source.Address.City`) because `?.`
@@ -863,7 +892,6 @@ public sealed class ForgeGenerator : IIncrementalGenerator
                     // Value-type intermediates have no `?.` and can be emitted as-is.
                     // Process all `?.` operators, not just the first one.
                     string exprFlatten = flattenExpr;
-                    bool isNonNullableDest = destMember.Type.NullableAnnotation == NullableAnnotation.NotAnnotated;
 
                     while (exprFlatten.Contains("?."))
                     {
@@ -875,14 +903,12 @@ public sealed class ForgeGenerator : IIncrementalGenerator
                         bool needsParens = prefix.Contains("?");
                         string prefixExpr = needsParens ? $"({prefix})" : prefix;
 
-                        if (isNonNullableDest)
-                        {
-                            exprFlatten = $"{prefixExpr} == null ? default! : {prefixExpr}.{suffix} ?? default!";
-                        }
-                        else
-                        {
-                            exprFlatten = $"{prefixExpr} == null ? null : {prefixExpr}.{suffix}";
-                        }
+                        // Value-type destination: the null branch is the destination's default (the leaf is
+                        // already T, so no `??`). Reference destination: null. (No `?? default` on references —
+                        // it was a no-op that EF turned into COALESCE(x, NULL).)
+                        exprFlatten = valueTypeDest
+                            ? $"{prefixExpr} == null ? default({BuildShortTypeName(destMember.Type)}) : {prefixExpr}.{suffix}"
+                            : $"{prefixExpr} == null ? null : {prefixExpr}.{suffix}";
                     }
 
                     assignments.Add(new MemberAssignmentModel(
@@ -1131,7 +1157,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
                 if (nullableKind == NullableConversionKind.UnwrapValue && defaultValue != null)
                 {
                     // Use ?? defaultValue for safe fallback (works in both imperative and expression trees)
-                    var literal = FormatLiteral(defaultValue);
+                    var literal = defaultValue;
                     sourceExpr = $"{paramName}.{srcMember.Name} ?? {literal}";
                     expressionExpr = $"{paramName}.{srcMember.Name} ?? {literal}";
                 }
@@ -1195,8 +1221,8 @@ public sealed class ForgeGenerator : IIncrementalGenerator
                     {
                         if (destMemberNames.Contains(srcField.Name))
                         {
-                            switchArms.Add($"{srcEnumType.Name}.{srcField.Name} => {destEnumType.Name}.{srcField.Name}");
-                            ternaryArms.Add($"{srcAccess} == {srcEnumType.Name}.{srcField.Name} ? {destEnumType.Name}.{srcField.Name}");
+                            switchArms.Add($"{BuildShortTypeName(srcEnumType)}.{srcField.Name} => {BuildShortTypeName(destEnumType)}.{srcField.Name}");
+                            ternaryArms.Add($"{srcAccess} == {BuildShortTypeName(srcEnumType)}.{srcField.Name} ? {BuildShortTypeName(destEnumType)}.{srcField.Name}");
                         }
                         else
                         {
@@ -1207,7 +1233,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
                                 srcField.Name,
                                 srcEnumType.Name,
                                 destEnumType.Name));
-                            switchArms.Add($"{srcEnumType.Name}.{srcField.Name} => throw new InvalidOperationException(\"No mapping for {srcEnumType.Name}.{srcField.Name}\")");
+                            switchArms.Add($"{BuildShortTypeName(srcEnumType)}.{srcField.Name} => throw new InvalidOperationException(\"No mapping for {srcEnumType.Name}.{srcField.Name}\")");
                             // Expression-tree mode can't throw; fall through to default arm instead.
                             // (The imperative method preserves the throw-on-missing semantics.)
                         }
@@ -1222,11 +1248,11 @@ public sealed class ForgeGenerator : IIncrementalGenerator
                     string ternaryExpr;
                     if (ternaryArms.Count == 0)
                     {
-                        ternaryExpr = $"default({destEnumType.Name})";
+                        ternaryExpr = $"default({BuildShortTypeName(destEnumType)})";
                     }
                     else
                     {
-                        ternaryExpr = string.Join(" : ", ternaryArms) + $" : default({destEnumType.Name})";
+                        ternaryExpr = string.Join(" : ", ternaryArms) + $" : default({BuildShortTypeName(destEnumType)})";
                     }
 
                     diagnostics.Add(DiagnosticInfo.Create(
@@ -1251,7 +1277,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
                 else // Cast (default)
                 {
                     var destEnumType = (INamedTypeSymbol)destMember.Type;
-                    var castExpr = $"({destEnumType.Name}){paramName}.{srcMember.Name}";
+                    var castExpr = $"({BuildShortTypeName(destEnumType)}){paramName}.{srcMember.Name}";
 
                     diagnostics.Add(DiagnosticInfo.Create(
                         ForgeDiagnostics.EnumCastMapping,
@@ -1330,7 +1356,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
                 {
                     // Generate typed fallback matching the destination collection shape
                     var destElem = GetCollectionElementType(destMember.Type);
-                    var elemName = destElem?.Name ?? "object";
+                    var elemName = destElem != null ? BuildShortTypeName(destElem) : "object";
                     string typedFallback = collectionInfo.DestinationSuffix switch
                     {
                         ".ToArray()" => $"Array.Empty<{elemName}>()",
@@ -1478,7 +1504,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
                         string fallbackExpr;
                         if (nullFallbackInt == 1) // DefaultConstruct
                         {
-                            fallbackExpr = $"new {destMember.Type.Name}()";
+                            fallbackExpr = $"new {BuildShortTypeName(destMember.Type)}()";
                         }
                         else // 0 = Null (default)
                         {
@@ -1578,10 +1604,10 @@ public sealed class ForgeGenerator : IIncrementalGenerator
             methodName: method.Name,
             accessibility: accessibility,
             sourceTypeFqn: sourceType.ToDisplayString(),
-            sourceTypeShortName: sourceType.Name,
+            sourceTypeShortName: BuildShortTypeName(sourceType),
             sourceParameterName: srcParamName,
             destTypeFqn: destType.ToDisplayString(),
-            destTypeShortName: destType.Name,
+            destTypeShortName: BuildShortTypeName(destType),
             construction: construction,
             assignments: assignments,
             nestedMethods: [],
@@ -1798,7 +1824,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
     {
         var accessibility = AccessibilityToString(method.DeclaredAccessibility);
         var srcShort = BuildShortTypeName(sourceDictType);
-        var destShort = destType.Name;
+        var destShort = BuildShortTypeName(destType);
 
         // Get destination members (properties/fields)
         var destMembers = CollectMembers(destType, includeFields: false, null, null, isSourceSide: false, forgeAssembly: forgeClass.ContainingAssembly);
@@ -1888,7 +1914,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
         IReadOnlyList<string>? includedForgeClasses = null)
     {
         var accessibility = AccessibilityToString(method.DeclaredAccessibility);
-        var srcShort = sourceType.Name;
+        var srcShort = BuildShortTypeName(sourceType);
         var destShort = BuildShortTypeName(destDictType);
 
         // Get source members (properties/fields)
@@ -1946,7 +1972,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
         var srcType = method.Parameters[0].Type;
         var destType = method.ReturnType;
         var srcFqn = srcType.ToDisplayString();
-        var srcShort = srcType.Name;
+        var srcShort = BuildShortTypeName(srcType);
         var destFqn = destType.ToDisplayString();
         var destShort = BuildShortTypeName(destType);
         var location = GetSafeLocation(method);
@@ -2274,6 +2300,8 @@ public sealed class ForgeGenerator : IIncrementalGenerator
     /// <summary>Builds a short, unqualified name for a type, handling arrays and generic collections.</summary>
     private static string BuildShortTypeName(ITypeSymbol type)
     {
+        if (type is INamedTypeSymbol qualifyCandidate && NeedsQualifiedName(qualifyCandidate))
+            return qualifyCandidate.WithNullableAnnotation(NullableAnnotation.NotAnnotated).ToDisplayString(QualifiedTypeFormat);
         if (type is IArrayTypeSymbol arr)
             return $"{BuildShortTypeName(arr.ElementType)}[]";
         if (type is INamedTypeSymbol named && named.IsGenericType)
@@ -2839,7 +2867,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
                         string exprMode;
                         if (nk == NullableConversionKind.UnwrapValue && defaultVal != null)
                         {
-                            var lit = FormatLiteral(defaultVal);
+                            var lit = defaultVal;
                             expr = $"{srcParamName}.{src.Name} ?? {lit}";
                             exprMode = expr;
                         }
@@ -3645,24 +3673,121 @@ public sealed class ForgeGenerator : IIncrementalGenerator
         return usings.ToList();
     }
 
-    private static IEnumerable<ISymbol> EnumerateMembersIncludingInherited(INamedTypeSymbol type)
-    {
-        for (var current = type; current != null && current.SpecialType != SpecialType.System_Object; current = current.BaseType)
-            foreach (var member in current.GetMembers())
-                yield return member;
-    }
+    // ─── Type naming in generated code ──────────────────────────────────────
 
-    private static readonly SymbolDisplayFormat TypeIdentityFormat =
-        SymbolDisplayFormat.CSharpErrorMessageFormat.RemoveMiscellaneousOptions(
+    private static readonly SymbolDisplayFormat QualifiedTypeFormat =
+        SymbolDisplayFormat.FullyQualifiedFormat.RemoveMiscellaneousOptions(
             SymbolDisplayMiscellaneousOptions.IncludeNullableReferenceTypeModifier);
 
     /// <summary>
-    /// Display string used to decide whether two types are "the same" for matching (nested forge
-    /// lookup, converter lookup, flattening). A nullable reference annotation (<c>Address?</c>) is
-    /// not a different type, so it is dropped at every nesting level; <c>int?</c> (Nullable&lt;T&gt;)
-    /// is a different type and is kept.
+    /// TypeIdentity keys of types whose short name is ambiguous in the generated file of the forge class
+    /// currently being extracted. Set by <see cref="ExtractForgeClass"/> for the duration of one class
+    /// (each transform runs synchronously on one thread).
     /// </summary>
-    private static string TypeIdentity(ITypeSymbol type) => type.ToDisplayString(TypeIdentityFormat);
+    [ThreadStatic] private static HashSet<string>? s_qualifiedTypeKeys;
+
+    /// <summary>
+    /// Whether generated code must name this type with its <c>global::</c>-qualified name: nested types
+    /// (their short name never resolves from the generated file) and types whose short name is ambiguous
+    /// in the generated file's scope.
+    /// </summary>
+    private static bool NeedsQualifiedName(INamedTypeSymbol type)
+    {
+        if (type.SpecialType != SpecialType.None) return false;
+        if (type.ContainingType != null) return true;
+        var keys = s_qualifiedTypeKeys;
+        return keys != null && keys.Contains(TypeIdentity(type.OriginalDefinition));
+    }
+
+    /// <summary>
+    /// Finds types the generated file can't name by their short name. The generated file imports the
+    /// default namespaces, the forge file's usings, the namespaces of every referenced type, and sees the
+    /// forge namespace and its parents. A referenced type's short name is ambiguous if another referenced
+    /// type shares it, if another accessible type with that name lives in any of those namespaces, or if
+    /// a copied using alias claims it.
+    /// </summary>
+    private static HashSet<string> ComputeAmbiguousTypeKeys(
+        INamedTypeSymbol forgeClass,
+        IReadOnlyList<IMethodSymbol> methods,
+        Microsoft.CodeAnalysis.Compilation compilation,
+        System.Threading.CancellationToken ct)
+    {
+        var result = new HashSet<string>(StringComparer.Ordinal);
+
+        // Referenced types (same reach as the usings collection)
+        var referenced = new List<INamedTypeSymbol>();
+        var visited = new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default);
+        void Collect(ITypeSymbol t, bool includeMembers)
+        {
+            if (!visited.Add(t)) return;
+            if (t is IArrayTypeSymbol a) { Collect(a.ElementType, includeMembers); return; }
+            if (t is not INamedTypeSymbol n) return;
+            if (n.SpecialType == SpecialType.None) referenced.Add(n.OriginalDefinition);
+            foreach (var arg in n.TypeArguments) Collect(arg, includeMembers);
+            if (includeMembers && n.SpecialType == SpecialType.None && n.TypeKind is TypeKind.Class or TypeKind.Struct)
+                foreach (var m in n.GetMembers())
+                {
+                    var mt = m switch
+                    {
+                        IPropertySymbol p when !p.IsStatic && !p.IsIndexer => p.Type,
+                        IFieldSymbol f when !f.IsStatic && !f.IsImplicitlyDeclared => f.Type,
+                        _ => null
+                    };
+                    if (mt != null) Collect(mt, includeMembers: false);
+                }
+        }
+        foreach (var method in methods)
+        {
+            foreach (var p in method.Parameters) Collect(p.Type, includeMembers: true);
+            Collect(method.ReturnType, includeMembers: true);
+        }
+
+        // Namespaces visible to the generated file, and alias names it inherits
+        var namespaces = new HashSet<INamespaceSymbol>(SymbolEqualityComparer.Default);
+        var aliasNames = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var name in new[] { "System", "System.CodeDom.Compiler", "System.Collections.Generic", "System.Collections.Immutable", "System.Diagnostics", "System.Linq", "System.Linq.Expressions" })
+        {
+            INamespaceSymbol? ns = compilation.GlobalNamespace;
+            foreach (var part in name.Split('.'))
+                ns = ns?.GetNamespaceMembers().FirstOrDefault(x => x.Name == part);
+            if (ns != null) namespaces.Add(ns);
+        }
+        for (var ns = forgeClass.ContainingNamespace; ns != null; ns = ns.ContainingNamespace)
+            namespaces.Add(ns);
+        foreach (var t in referenced)
+            if (t.ContainingNamespace != null) namespaces.Add(t.ContainingNamespace);
+        foreach (var syntaxRef in forgeClass.DeclaringSyntaxReferences)
+        {
+            var node = syntaxRef.GetSyntax(ct);
+            var model = compilation.GetSemanticModel(syntaxRef.SyntaxTree);
+            var usings = new List<UsingDirectiveSyntax>();
+            if (syntaxRef.SyntaxTree.GetRoot(ct) is CompilationUnitSyntax unit) usings.AddRange(unit.Usings);
+            foreach (var nsDecl in node.Ancestors().OfType<BaseNamespaceDeclarationSyntax>()) usings.AddRange(nsDecl.Usings);
+            foreach (var u in usings)
+            {
+                if (u.Alias != null) { aliasNames.Add(u.Alias.Name.Identifier.ValueText); continue; }
+                if (u.StaticKeyword.IsKind(SyntaxKind.StaticKeyword) || u.Name == null) continue;
+                if (model.GetSymbolInfo(u.Name, ct).Symbol is INamespaceSymbol imported) namespaces.Add(imported);
+            }
+        }
+
+        var forgeAssembly = forgeClass.ContainingAssembly;
+        foreach (var t in referenced)
+        {
+            if (t.ContainingType != null) continue; // always qualified
+            bool ambiguous = aliasNames.Contains(t.Name)
+                || referenced.Any(o => o.Name == t.Name && o.Arity == t.Arity && !SymbolEqualityComparer.Default.Equals(o, t))
+                || namespaces.Any(ns => ns.GetTypeMembers(t.Name, t.Arity).Any(o =>
+                       !SymbolEqualityComparer.Default.Equals(o, t)
+                       && (o.DeclaredAccessibility == Accessibility.Public
+                           || SymbolEqualityComparer.Default.Equals(o.ContainingAssembly, forgeAssembly))));
+            if (ambiguous) result.Add(TypeIdentity(t));
+        }
+        return result;
+    }
+
+    /// <summary>Type key for matching (ignores nullable reference annotations). See <see cref="ForgeMatching.TypeIdentity"/>.</summary>
+    private static string TypeIdentity(ITypeSymbol type) => ForgeMatching.TypeIdentity(type);
 
     /// <summary>
     /// Resolves a type from its <c>ToDisplayString()</c> name (e.g. <c>Ns.Outer.Inner</c>).
@@ -3840,36 +3965,8 @@ public sealed class ForgeGenerator : IIncrementalGenerator
     }
 
     /// <summary>
-    /// Result of a flattening resolution attempt.
-    /// </summary>
-    private sealed class FlatteningResult
-    {
-        public string? Expression { get; set; }
-        public int Depth { get; set; }
-        public string? ResolvedPath { get; set; }  // e.g. "Address.Coords.Latitude" for diagnostics
-    }
-
-    /// <summary>
-    /// Resolves a flattened source path for a destination member (e.g. dest "AddressCity" →
-    /// "source.Address?.City").
-    ///
-    /// Every candidate path up to <c>MaxFlatteningDepth</c> is collected (no early return), then:
-    /// <list type="bullet">
-    /// <item>A candidate is a path whose segments concatenate (case-insensitively) to the full key and
-    /// whose leaf property type equals <paramref name="destMemberType"/> (ignoring nullable reference
-    /// annotations). Prefixes that lead nowhere or end in a type mismatch are not candidates and do not
-    /// make the mapping ambiguous.</item>
-    /// <item>Selection is deterministic: candidates are ordered as a depth-first walk that tries, at each
-    /// level, the longest matching property name first (ties broken by ordinal name). The first
-    /// candidate in that order — i.e. the longest prefix at every step — is selected.</item>
-    /// <item>If more than one candidate resolves, <paramref name="ambiguousFlatteningDetected"/> is set
-    /// (caller reports FKF530) and the selected candidate is still returned.</item>
-    /// <item>If any branch would exceed <c>MaxFlatteningDepth</c>, the search is incomplete, so uniqueness
-    /// cannot be proven: the method returns false with <paramref name="depthLimitExceeded"/> set (caller
-    /// reports FKF532), even if a shallower candidate resolved.</item>
-    /// <item>If nothing resolves, the first nested name match that failed only on type is returned in
-    /// <paramref name="typeMismatchPath"/> (caller reports FKF544).</item>
-    /// </list>
+    /// Flattening resolution. The algorithm lives in <see cref="ForgeMatching.ResolveFlattening"/>, shared
+    /// with the analyzer so its FKF100/FKF043/FKF110 decisions match what is generated.
     /// </summary>
     private static bool TryResolveFlattenedMapping(
         INamedTypeSymbol sourceType,
@@ -3884,166 +3981,15 @@ public sealed class ForgeGenerator : IIncrementalGenerator
         out string? typeMismatchPath,
         out ITypeSymbol? typeMismatchSourceType)
     {
-        flattenExpression = "";
-        flatteningDepth = 0;
-        flatteningPath = null;
-        depthLimitExceeded = false;
-        ambiguousFlatteningDetected = false;
-        typeMismatchPath = null;
-        typeMismatchSourceType = null;
-        var typeMismatches = new List<(string Path, ITypeSymbol Type)>();
-
-        var candidates = new List<FlatteningResult>();
-        CollectFlatteningCandidates(
-            sourceType,
-            destKeyLower,
-            destMemberType,
-            sourceParamName,
-            currentAccess: "",
-            intermediateChain: new List<ITypeSymbol>(),
-            depth: 0,
-            pathParts: new List<string>(),
-            typeMismatches: typeMismatches,
-            candidates: candidates,
-            depthExceeded: ref depthLimitExceeded);
-
-        // An overflowed branch might have produced another candidate: don't pick silently.
-        if (depthLimitExceeded || candidates.Count == 0)
-        {
-            if (!depthLimitExceeded)
-            {
-                // No path resolved — surface the first nested name match that failed only on type (FKF544).
-                // Top-level (single-segment) matches are not flattening and are reported by other diagnostics.
-                foreach (var mismatch in typeMismatches)
-                {
-                    if (mismatch.Path.IndexOf('.') < 0) continue;
-                    typeMismatchPath = mismatch.Path;
-                    typeMismatchSourceType = mismatch.Type;
-                    break;
-                }
-            }
-            return false;
-        }
-
-        ambiguousFlatteningDetected = candidates.Count > 1;
-
-        var selected = candidates[0];
-        flattenExpression = selected.Expression!;
-        flatteningDepth = selected.Depth;
-        flatteningPath = selected.ResolvedPath;
-        return true;
-    }
-
-    /// <summary>
-    /// Depth-first search that appends every fully-resolved flattening path to <paramref name="candidates"/>.
-    /// At each level, properties whose name is a prefix of the remaining key are tried longest-first
-    /// (ties broken by ordinal name), so <paramref name="candidates"/> is in selection-priority order.
-    /// Sets <paramref name="depthExceeded"/> when a branch that could still continue goes past MaxFlatteningDepth.
-    /// </summary>
-    private static void CollectFlatteningCandidates(
-        INamedTypeSymbol currentType,
-        string remainingKeyLower,
-        ITypeSymbol destMemberType,
-        string sourceParamName,
-        string currentAccess,
-        List<ITypeSymbol> intermediateChain,
-        int depth,
-        List<string> pathParts,
-        List<(string Path, ITypeSymbol Type)> typeMismatches,
-        List<FlatteningResult> candidates,
-        ref bool depthExceeded)
-    {
-        const int MaxFlatteningDepth = 10;
-
-        // Safety: prevent infinite recursion on circular types
-        if (intermediateChain.Contains(currentType, SymbolEqualityComparer.Default))
-            return;
-
-        var prefixMatches = new List<IPropertySymbol>();
-        var seenNames = new HashSet<string>(StringComparer.Ordinal);
-        // Walk the type and its base types — properties are often inherited (entity base classes).
-        // A derived property hides a base property of the same name.
-        foreach (var member in EnumerateMembersIncludingInherited(currentType))
-        {
-            if (member.IsStatic || member.DeclaredAccessibility == Accessibility.Private)
-                continue;
-
-            if (member is not IPropertySymbol prop)
-                continue; // Only support properties for flattening
-
-            if (prop.IsIndexer || !seenNames.Add(prop.Name))
-                continue;
-
-            // [ForgeIgnore] (Both or Source side) on a source property excludes it from flattening paths too
-            if (ShouldIgnoreMember(prop, isSourceSide: true))
-                continue;
-
-            if (remainingKeyLower.StartsWith(prop.Name.ToLowerInvariant()))
-                prefixMatches.Add(prop);
-        }
-
-        if (prefixMatches.Count == 0)
-            return;
-
-        // Past the limit with a path that could still continue: report overflow instead of exploring.
-        if (depth > MaxFlatteningDepth)
-        {
-            depthExceeded = true;
-            return;
-        }
-
-        foreach (var prop in prefixMatches
-                     .OrderByDescending(p => p.Name.Length)
-                     .ThenBy(p => p.Name, StringComparer.Ordinal))
-        {
-            var memberNameLower = prop.Name.ToLowerInvariant();
-
-            // Build the access expression with proper null-safety.
-            // Use ?. if we're accessing a property on a reference type (which can be null),
-            // otherwise use . for value types.
-            var access = string.IsNullOrEmpty(currentAccess)
-                ? $"{sourceParamName}.{prop.Name}"
-                : currentAccess + (currentType.IsReferenceType ? $"?.{prop.Name}" : $".{prop.Name}");
-            var newPathParts = new List<string>(pathParts) { prop.Name };
-
-            // The member name exactly matches the entire remaining key: candidate if the type matches
-            if (memberNameLower == remainingKeyLower)
-            {
-                if (TypeIdentity(prop.Type) == TypeIdentity(destMemberType))
-                {
-                    candidates.Add(new FlatteningResult
-                    {
-                        Expression = access,
-                        Depth = depth,
-                        ResolvedPath = string.Join(".", newPathParts)
-                    });
-                }
-                else
-                {
-                    // Name matches but type differs — not a candidate; recorded for FKF544
-                    typeMismatches.Add((string.Join(".", newPathParts), prop.Type));
-                }
-                continue;
-            }
-
-            // Partial match: the member's name is a prefix of the remaining key.
-            // Recursively search the nested type for the remainder.
-            if (prop.Type is INamedTypeSymbol nestedType)
-            {
-                CollectFlatteningCandidates(
-                    nestedType,
-                    remainingKeyLower.Substring(memberNameLower.Length),
-                    destMemberType,
-                    sourceParamName,
-                    access,
-                    new List<ITypeSymbol>(intermediateChain) { currentType },
-                    depth + 1,
-                    newPathParts,
-                    typeMismatches,
-                    candidates,
-                    ref depthExceeded);
-            }
-        }
+        var r = ForgeMatching.ResolveFlattening(sourceType, destKeyLower, destMemberType, sourceParamName);
+        flattenExpression = r.Expression;
+        flatteningDepth = r.Depth;
+        flatteningPath = r.Path;
+        depthLimitExceeded = r.DepthExceeded;
+        ambiguousFlatteningDetected = r.Ambiguous;
+        typeMismatchPath = r.TypeMismatchPath;
+        typeMismatchSourceType = r.TypeMismatchType;
+        return r.Resolved;
     }
 
     private static bool IsReadOnlyMember(INamedTypeSymbol type, string keyLower)
@@ -4884,21 +4830,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
     private static bool HasForgeIgnoreAttribute(ISymbol member)
         => ShouldIgnoreMember(member, isSourceSide: true) || ShouldIgnoreMember(member, isSourceSide: false);
 
-    private static bool ShouldIgnoreMember(ISymbol member, bool isSourceSide)
-    {
-        var attr = member.GetAttributes()
-            .FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == "FreakyKit.Forge.ForgeIgnoreAttribute");
-        if (attr == null) return false;
-
-        // Read the Side named argument (default = Both = 0)
-        var sideArg = attr.NamedArguments.FirstOrDefault(a => a.Key == "Side");
-        int side = sideArg.Key != null && sideArg.Value.Value is int sv ? sv : 0;
-
-        // Both(0): always ignore; Source(1): ignore only on source side; Destination(2): ignore only on dest side
-        return side == 0
-            || (side == 1 && isSourceSide)
-            || (side == 2 && !isSourceSide);
-    }
+    private static bool ShouldIgnoreMember(ISymbol member, bool isSourceSide) => ForgeMatching.IsIgnored(member, isSourceSide);
 
     private static string? GetForgeMapName(ISymbol member)
     {
@@ -4909,15 +4841,24 @@ public sealed class ForgeGenerator : IIncrementalGenerator
         return null;
     }
 
-    private static object? GetForgeDefaultValue(ISymbol member)
+    /// <summary>
+    /// The C# literal for <c>[ForgeMap(DefaultValue = ...)]</c>, or null if not set. Built from the typed
+    /// constant so enum members render as a cast to their enum type (the raw value is the underlying
+    /// integer, which only converts implicitly when it is 0).
+    /// </summary>
+    private static string? GetForgeDefaultValue(ISymbol member)
     {
         var attr = member.GetAttributes()
             .FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == "FreakyKit.Forge.ForgeMapAttribute");
         if (attr == null) return null;
         foreach (var namedArg in attr.NamedArguments)
         {
-            if (namedArg.Key == "DefaultValue" && !namedArg.Value.IsNull)
-                return namedArg.Value.Value;
+            if (namedArg.Key != "DefaultValue" || namedArg.Value.IsNull || namedArg.Value.Value is null)
+                continue;
+            var constant = namedArg.Value;
+            if (constant.Kind == TypedConstantKind.Enum && constant.Type != null)
+                return $"(({BuildShortTypeName(constant.Type)})({FormatLiteral(constant.Value)}))";
+            return FormatLiteral(constant.Value);
         }
         return null;
     }
@@ -4998,12 +4939,14 @@ public sealed class ForgeGenerator : IIncrementalGenerator
             string s => $"\"{s.Replace("\\", "\\\\").Replace("\"", "\\\"")}\"",
             bool b => b ? "true" : "false",
             char c => $"'{c}'",
-            float f => $"{f}f",
-            double d => $"{d}d",
-            decimal m => $"{m}m",
-            long l => $"{l}L",
-            ulong ul => $"{ul}UL",
-            Enum e => $"{e.GetType().Name}.{e}",
+            // Invariant culture: a machine using ',' as decimal separator must not emit `1,5f`
+            float f => f.ToString("R", System.Globalization.CultureInfo.InvariantCulture) + "f",
+            double d => d.ToString("R", System.Globalization.CultureInfo.InvariantCulture) + "d",
+            decimal m => m.ToString(System.Globalization.CultureInfo.InvariantCulture) + "m",
+            long l => l.ToString(System.Globalization.CultureInfo.InvariantCulture) + "L",
+            ulong ul => ul.ToString(System.Globalization.CultureInfo.InvariantCulture) + "UL",
+            uint ui => ui.ToString(System.Globalization.CultureInfo.InvariantCulture) + "U",
+            IFormattable formattable => formattable.ToString(null, System.Globalization.CultureInfo.InvariantCulture),
             _ => value.ToString()
         };
     }
@@ -5223,7 +5166,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
         if (srcIsString && destIsEnum)
         {
             var destEnumType = (INamedTypeSymbol)destType;
-            var destEnumName = destEnumType.Name;
+            var destEnumName = BuildShortTypeName(destEnumType);
 
             // Check for DefaultValue on destSymbol (from [ForgeMap])
             var defaultValue = destSymbol != null ? GetForgeDefaultValue(destSymbol) : null;
@@ -5231,7 +5174,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
             if (defaultValue != null)
             {
                 // Use TryParse with fallback: Enum.TryParse<Dest>(..., out var __result) ? __result : fallback
-                var literal = FormatLiteral(defaultValue);
+                var literal = defaultValue;
                 expr = $"(System.Enum.TryParse<{destEnumName}>({srcParamName}.{srcMemberName}, out var __parsed) ? __parsed : {literal})";
             }
             else
