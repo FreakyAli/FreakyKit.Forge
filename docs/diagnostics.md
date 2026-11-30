@@ -1,6 +1,6 @@
 # Diagnostics Reference
 
-Forge emits 97 diagnostics across 9 categories. Error-severity diagnostics block source generation entirely for the affected forge class — no partial output is emitted.
+Forge emits 102 diagnostics across 9 categories. Error-severity diagnostics block source generation entirely for the affected forge class — no partial output is emitted.
 
 **Quick terminology:** In diagnostic messages, **source** = the type you map FROM (the method parameter), **destination** = the type you map TO (the return type). A "source member" is a property on the input type; a "destination member" is a property on the output type.
 
@@ -140,6 +140,31 @@ public static partial PersonDto ToDto(Person source)
 
 // Correct — declaration only
 public static partial PersonDto ToDto(Person source);
+```
+
+### FKF021 — ForgeMethod has invalid shape
+
+| | |
+|--|--|
+| **Severity** | Warning |
+| **Category** | FreakyKit.Forge.MethodShape |
+| **Message** | Method '{0}' has [ForgeMethod] but {1}. No implementation will be generated. |
+
+Emitted by the generator when a method is explicitly marked `[ForgeMethod]` but cannot be a forge method, so it is skipped. The message says why: the method is not static, not declared `partial`, is generic, or has the wrong parameter count for its return type. Create methods take exactly one parameter and return a value; update methods take two parameters (source, destination) and return `void`. A `partial` method with a body is reported as FKF020 instead.
+
+```csharp
+[Forge]
+public static partial class MyForges
+{
+    [ForgeMethod]
+    public static partial PersonDto ToDto(Person a, Person b);   // FKF021 — create needs one parameter
+
+    [ForgeMethod]
+    public static PersonDto ToDto2(Person source) => new();     // FKF021 — not partial
+
+    [ForgeMethod]
+    public static partial PersonDto ToDto3<T>(Person source);   // FKF021 — generic
+}
 ```
 
 ### FKF030 — Forge method name overloaded
@@ -594,6 +619,25 @@ To fix:
 - Use nested forging instead of flattening for this member (set `AllowNestedForging = true` and provide forge methods)
 - Split the mapping into multiple steps with intermediate types
 
+### FKF544 — Flattening path type mismatch
+
+| | |
+|--|--|
+| **Severity** | Warning |
+| **Category** | FreakyKit.Forge.MemberMatching |
+| **Message** | Destination member '{0}' matches flattened source path '{1}' by name, but the types differ ('{2}' vs '{3}'). Flattening requires an exact type match, so the member is not mapped. |
+
+Emitted when `AllowFlattening = true`, a destination member has no direct source match, and a nested source path matches it by name but has a different type. Flattening does not apply conversions, so the member is left unmapped. Make the types match, map the member in an after-hook, or rename one side.
+
+```csharp
+public class Address  { public int Zip { get; set; } }
+public class Order    { public Address Address { get; set; } }
+public class OrderDto { public string AddressZip { get; set; } }
+
+[ForgeMethod(AllowFlattening = true)]
+public static partial OrderDto ToDto(Order source);  // FKF544 — Address.Zip is int, AddressZip is string
+```
+
 ---
 
 ## Type Safety
@@ -668,6 +712,22 @@ public class Dest   { public double Value { get; set; } }
 public class Source2 { public int Count { get; set; } }
 public class Dest2   { public float FloatCount { get; set; } }
 // Generates: __result.FloatCount = source.Count;  // FKF203: int → float may lose precision
+```
+
+### FKF204 — Unsupported forge method type
+
+| | |
+|--|--|
+| **Severity** | Error |
+| **Category** | FreakyKit.Forge.TypeSafety |
+| **Message** | Forge method '{0}' cannot be generated: {1} type '{2}' is not supported. Source and destination types must be classes, structs, records, collections (on both sides), or dictionaries. |
+
+The generator maps between named types (classes, structs, records), between two collection types, or between an object and a dictionary. A method whose source or destination is any other kind of type — an array mapped to or from a non-collection type, a type parameter, a pointer, or `dynamic` — cannot be generated.
+
+```csharp
+public static partial PersonDto ToDto(int[] source);       // FKF204 — array → object
+public static partial int[] ToArray(Person source);        // FKF204 — object → array
+public static partial PersonDto[] ToDtos(Person[] source); // OK — collection on both sides
 ```
 
 ### FKF210 — Enum cast mapping
@@ -1562,6 +1622,28 @@ public class PersonDto
 
 ---
 
+## Mapping Profiles (`[ForgeIncludes]`)
+
+| ID | Severity | Message |
+|----|----------|---------|
+| FKF533 | Error | Included class in `[ForgeIncludes]` not found |
+| FKF534 | Error | Included class not decorated with `[Forge]` |
+| FKF535 | Error | Circular `[ForgeIncludes]` detected (self-include or transitive cycle) |
+| FKF536 | Warning | No compatible method found in the included class |
+| FKF537 | Info | Local assignment shadows an inherited assignment |
+| FKF538 | Error | `[ForgeIncludes]` on a class without `[Forge]` |
+| FKF539 | Info | Inherited assignment skipped — destination member not on the consuming type |
+| FKF540 | Info | Inherited assignment skipped — constructor already provides the member |
+| FKF541 | Info | Inherited init-only assignment skipped in an update method |
+| FKF542 | Info | Inherited assignment deduplicated (diamond include) |
+| FKF543 | Warning | A compatible included method has errors — none of its assignments are inherited |
+
+**FKF543** fires on the consuming forge method when an included profile method is type-compatible but cannot be generated itself, for example because its destination is an abstract class with no viable constructor. The profile method's own errors are reported separately; fix those and the assignments are inherited again.
+
+See [attributes.md](attributes.md) for `[ForgeIncludes]` usage.
+
+---
+
 ## Polymorphic Mapping
 
 | ID | Severity | Message |
@@ -1574,6 +1656,7 @@ public class PersonDto
 | FKF805 | Error | `GenerateExpression = true` is not supported on polymorphic dispatch methods |
 | FKF806 | Error | Duplicate derived source type `{0}` in `[ForgePolymorphic]` attributes |
 | FKF807 | Error | `[ForgePolymorphic]` used on a method in a class without `[Forge]` |
+| FKF808 | Error | Invalid `[ForgePolymorphic]` arguments — derived type is not a class/record/interface, or the method name is `null` |
 
 Polymorphic dispatch methods generate a switch expression that dispatches to other forge methods based on the runtime type of the source parameter. The method itself performs no property mapping — it is pure dispatch. The default arm always throws `InvalidOperationException`.
 

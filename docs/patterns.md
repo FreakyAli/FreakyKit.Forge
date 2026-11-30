@@ -93,6 +93,8 @@ public static partial class FlatForges
 //   __result.AddressZip = source.Address?.Zip;
 ```
 
+Flattening requires the nested property type to match the destination type exactly. A name match with a different type (e.g. `Address.Zip` is `int`, `AddressZip` is `string`) is left unmapped and reported as FKF544.
+
 ---
 
 ## 5. Update an Existing Object (Patch Pattern)
@@ -516,6 +518,8 @@ public static partial class PersonForges
     // Adds Name mapping locally
 }
 ```
+
+The included method must be generatable on its own. If it has errors (for example, `BaseDto` is abstract and has no viable constructor), nothing is inherited from it and the consuming method gets FKF543.
 
 Combine with `[ForgeUses]` for both inheritance and cross-class nested forging:
 

@@ -96,7 +96,7 @@ For most projects, add two packages:
 </ItemGroup>
 ```
 
-`Generator` writes your mapping bodies at compile time. `Analyzers` gives you 97 build-time diagnostics. Both automatically pull in the core `FreakyKit.Forge` attributes package — you never need to add it separately.
+`Generator` writes your mapping bodies at compile time. `Analyzers` gives you 102 build-time diagnostics. Both automatically pull in the core `FreakyKit.Forge` attributes package — you never need to add it separately.
 
 See the [full installation guide](docs/installation.md) for lightweight setups, the optional conventions package, local development without NuGet, and custom Roslyn tooling.
 
@@ -139,7 +139,7 @@ For the complete Forge glossary with examples, see the [Key Terms section in att
 - **Before/after hooks** — run custom logic before or after mapping via partial methods
 - **Implicit and explicit modes** — control which methods get generated
 - **Strict mapping (drift detection)** — opt-in error-level diagnostics when source/destination types drift apart
-- **Rich diagnostics** — 97 diagnostics across 9 categories guide you at build time
+- **Rich diagnostics** — 102 diagnostics across 9 categories guide you at build time
 - **Circular forge detection** — detects and reports circular dependencies in nested forge methods at compile time
 - **Top-level collection projection** — declare a `List<Dest> ToList(List<Source> source)` method and the generator produces the LINQ projection automatically
 - **Top-level dictionary projection** — declare a `Dictionary<string, Dest> ToDict(Dictionary<string, Source> source)` method and the generator produces an efficient `foreach`-based conversion
@@ -730,6 +730,7 @@ See [docs/diagnostics.md](docs/diagnostics.md) for the full diagnostics referenc
 | FKF010 | Warning | Private forge method ignored |
 | FKF011 | Info | Private visibility enabled |
 | FKF020 | Error | Forge method declares a body |
+| FKF021 | Warning | `[ForgeMethod]` on a method with an invalid shape |
 | FKF030 | Error | Forge method name overloaded |
 | FKF040 | Info | Update mode activated |
 | FKF041 | Error | Update destination has no settable members |
@@ -754,6 +755,7 @@ See [docs/diagnostics.md](docs/diagnostics.md) for the full diagnostics referenc
 | FKF201 | Warning | Nullable value type to non-nullable mapping |
 | FKF202 | Info | Nullable mapping applied |
 | FKF203 | Warning | Lossy implicit conversion |
+| FKF204 | Error | Unsupported source/destination type (e.g. array ↔ object) |
 | FKF210 | Info | Enum cast mapping |
 | FKF211 | Info | Enum name-based mapping |
 | FKF212 | Warning | Enum member missing in destination |
@@ -808,6 +810,8 @@ See [docs/diagnostics.md](docs/diagnostics.md) for the full diagnostics referenc
 | FKF540 | Info | Inherited assignment skipped — constructor provides member |
 | FKF541 | Info | Inherited init-only assignment skipped in update method |
 | FKF542 | Info | Inherited assignment deduplicated (diamond include) |
+| FKF543 | Warning | Included profile method has errors — nothing inherited from it |
+| FKF544 | Warning | Flattened path matches by name but types differ |
 | FKF700 | Error | Dictionary key type not string |
 | FKF701 | Error | Unsupported dictionary value type |
 | FKF702 | Error | `ReturnNull` policy on non-nullable type |
@@ -819,6 +823,7 @@ See [docs/diagnostics.md](docs/diagnostics.md) for the full diagnostics referenc
 | FKF805 | Error | `GenerateExpression` on polymorphic method |
 | FKF806 | Error | Duplicate polymorphic source type |
 | FKF807 | Error | `[ForgePolymorphic]` without `[Forge]` class |
+| FKF808 | Error | Invalid `[ForgePolymorphic]` arguments |
 
 ## Project Structure
 

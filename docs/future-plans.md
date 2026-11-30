@@ -58,17 +58,6 @@ The generator silently skips members and methods in several places without emitt
 
 Full audit of ForgeGenerator.cs (5589 lines) identified the following silent skips, grouped by priority:
 
-**HIGH PRIORITY (user-surprising, should fix first):**
-
-| Location | Issue | Level |
-|----------|-------|-------|
-| Line ~289 | `[ForgeMethod]` on wrong-shape method silently ignored | Warning |
-| Line ~593 | Non-`INamedTypeSymbol` source/dest type silently drops entire method | Error |
-| Line ~1891 | Malformed `[ForgePolymorphic]` attributes silently skipped | Error |
-| Line ~3490 | Flattening name match with type mismatch silently skipped | Warning |
-| Line ~3205 | Expression property silently suppressed due to non-translatable ctor arg | Warning |
-| Line ~5398 | Profile method extraction errors silently suppress inheritance | Warning |
-
 **MEDIUM PRIORITY (less common, but user-observable):**
 
 | Location | Issue | Level |
@@ -93,11 +82,12 @@ Full audit of ForgeGenerator.cs (5589 lines) identified the following silent ski
 **Notes:**
 - Some skips are intentionally deferred to the analyzer (FKF002, FKF010, FKF100, FKF300). These are acceptable IF the analyzer is always co-deployed with the generator. Consider whether the generator should also emit these for standalone usage.
 - Line numbers are approximate — they shift as the file is edited. Search for the code patterns instead.
+- The constructor-arg check in `GenerateExpressionProperty` (suppresses the expression property when a ctor arg has no expression form) is currently unreachable — both `ConstructorArgModel` construction sites in `DetermineConstruction` always set `expressionAssignment`. If a new ctor-arg path can leave it null, add a diagnostic at extraction time.
 - Medium-priority items on read-only (FKF107) and init-only in update context may already be partially covered by the analyzer but not by the generator.
 
 **Files to Modify**
 
-- `src/FreakyKit.Forge.Diagnostics/ForgeDiagnostics.cs` — Add ~13 new diagnostic descriptors
+- `src/FreakyKit.Forge.Diagnostics/ForgeDiagnostics.cs` — Add ~11 new diagnostic descriptors
 - `src/FreakyKit.Forge.Generator/ForgeGenerator.cs` — Replace each `continue`/`return` with diagnostic + skip
 - `src/FreakyKit.Forge.Analyzers/ForgeAnalyzer.cs` — Register new diagnostics in `SupportedDiagnostics`
 - Tests for every new diagnostic (positive + negative cases)

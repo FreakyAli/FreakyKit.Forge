@@ -548,4 +548,59 @@ public sealed class FlatteningGeneratorTests : GeneratorTestBase
         Assert.DoesNotContain(result.Diagnostics, d => d.Id == "FKF530");
     }
 
+
+    // ─── FKF544: flattening name match with type mismatch ───────────────────
+
+    private static string FlatMismatchSource(bool allowFlattening, string zipType) => $$"""
+        using FreakyKit.Forge;
+
+        namespace TestNs
+        {
+            public class Address { public {{zipType}} Zip { get; set; } }
+            public class Order { public Address Address { get; set; } = new(); }
+            public class OrderDto { public string AddressZip { get; set; } = ""; }
+
+            [Forge]
+            public static partial class Forges
+            {
+                [ForgeMethod(AllowFlattening = {{(allowFlattening ? "true" : "false")}})]
+                public static partial OrderDto ToDto(Order source);
+            }
+        }
+        """;
+
+    [Fact]
+    public void FKF544_FlattenedPathTypeMismatch_EmitsWarning()
+    {
+        var result = RunGenerator(FlatMismatchSource(allowFlattening: true, zipType: "int"));
+
+        var diag = Assert.Single(result.Diagnostics, d => d.Id == "FKF544");
+        Assert.Equal(DiagnosticSeverity.Warning, diag.Severity);
+        var message = diag.GetMessage();
+        Assert.Contains("'AddressZip'", message);
+        Assert.Contains("'Address.Zip'", message);
+        Assert.Contains("'int' vs 'string'", message);
+
+        // Member is not mapped, but generation still succeeds
+        var generated = AssertSingleGeneratedFile(result);
+        Assert.DoesNotContain("AddressZip =", generated);
+    }
+
+    [Fact]
+    public void FKF544_NotEmitted_WhenTypesMatch()
+    {
+        var result = RunGenerator(FlatMismatchSource(allowFlattening: true, zipType: "string"));
+
+        AssertNoErrors(result);
+        Assert.DoesNotContain(result.Diagnostics, d => d.Id == "FKF544");
+        Assert.Contains(result.Diagnostics, d => d.Id == "FKF106");
+    }
+
+    [Fact]
+    public void FKF544_NotEmitted_WhenFlatteningDisabled()
+    {
+        var result = RunGenerator(FlatMismatchSource(allowFlattening: false, zipType: "int"));
+
+        Assert.DoesNotContain(result.Diagnostics, d => d.Id == "FKF544");
+    }
 }

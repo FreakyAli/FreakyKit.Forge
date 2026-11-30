@@ -19,12 +19,13 @@ namespace FreakyKit.Forge.Diagnostics;
 ///   FKF300–399: Nested forging & circularity (circular reference detection, nested method discovery)
 ///   FKF400–401: Member discovery (fields included/excluded, ShouldIncludeFields flag)
 ///   FKF500–532: P2/P3 feature diagnostics (Flattening FKF530-532, Conditional Mapping FKF510-512, Cross-Class Forge FKF520-523, Orphaned Attributes FKF524-528)
-///   FKF533–542: Mapping profiles / inheritance ([ForgeIncludes] validation and merge info)
-///   FKF543–599: RESERVED for future P2/P3 feature diagnostics
+///   FKF533–543: Mapping profiles / inheritance ([ForgeIncludes] validation and merge info)
+///   FKF544:     Flattening type mismatch
+///   FKF545–599: RESERVED for future P2/P3 feature diagnostics
 ///   FKF600–699: RESERVED for performance warnings (deep nesting, expression complexity, etc.)
 ///   FKF800–899: Polymorphic mapping diagnostics (dispatch validation, type compatibility, pattern reachability)
 ///
-/// When adding new features (P2/P3), allocate diagnostic IDs from the remaining FKF533–599 range.
+/// When adding new features (P2/P3), allocate diagnostic IDs from the remaining FKF545–599 range.
 /// When adding performance diagnostics, allocate from FKF600–699.
 /// When adding polymorphic mapping diagnostics, allocate from FKF800–899.
 /// This prevents ID collisions across versions and enables predictable diagnostic management.
@@ -143,6 +144,19 @@ public static class ForgeDiagnostics
         defaultSeverity: DiagnosticSeverity.Error,
         isEnabledByDefault: true,
         description: "Forge methods are declaration-only partial methods. The source generator provides the implementation. Having a body prevents generation.");
+
+    /// <summary>
+    /// FKF021 (Warning): A method has [ForgeMethod] but does not have a valid forge method shape,
+    /// so no implementation is generated for it.
+    /// </summary>
+    public static readonly DiagnosticDescriptor ForgeMethodInvalidShape = new(
+        id: "FKF021",
+        title: "ForgeMethod has invalid shape",
+        messageFormat: "Method '{0}' has [ForgeMethod] but {1}. No implementation will be generated.",
+        category: Category_MethodShape,
+        defaultSeverity: DiagnosticSeverity.Warning,
+        isEnabledByDefault: true,
+        description: "Forge methods must be static, partial, bodyless, non-generic, and either a create shape (one parameter, non-void return) or an update shape (two parameters, void return). A method marked [ForgeMethod] that does not meet these requirements is skipped by the generator.");
 
     /// <summary>
     /// FKF030 (Error): Two or more forge methods in the same class share the same name (overloading).
@@ -470,6 +484,19 @@ public static class ForgeDiagnostics
         defaultSeverity: DiagnosticSeverity.Warning,
         isEnabledByDefault: true,
         description: "A safe implicit numeric conversion was applied, but it may lose precision. Examples: float->double, int/uint->float, long/ulong->float/double.");
+
+    /// <summary>
+    /// FKF204 (Error): A forge method's source or destination type is not a supported named type
+    /// (e.g. an array mapped to a non-collection type, a type parameter, a pointer, or dynamic).
+    /// </summary>
+    public static readonly DiagnosticDescriptor UnsupportedForgeMethodType = new(
+        id: "FKF204",
+        title: "Unsupported forge method type",
+        messageFormat: "Forge method '{0}' cannot be generated: {1} type '{2}' is not supported. Source and destination types must be classes, structs, records, collections (on both sides), or dictionaries.",
+        category: Category_TypeSafety,
+        defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true,
+        description: "The generator can only map between named types (classes, structs, records), between two collection types, or between an object and a dictionary. Arrays mapped to non-collection types, type parameters, pointers, and dynamic are not supported.");
 
     /// <summary>
     /// FKF210 (Info): An enum cast mapping was applied from source to destination enum type.
@@ -1002,6 +1029,19 @@ public static class ForgeDiagnostics
         description: "Flattening is limited to 10 levels of nesting to prevent unbounded recursive traversal. Restructure the source type hierarchy to be less deeply nested, or use nested forging instead of flattening for this member.");
 
     /// <summary>
+    /// FKF544 (Warning): A flattened source path matches a destination member by name, but the
+    /// types differ, so the member is not mapped via flattening.
+    /// </summary>
+    public static readonly DiagnosticDescriptor FlatteningTypeMismatch = new(
+        id: "FKF544",
+        title: "Flattening path type mismatch",
+        messageFormat: "Destination member '{0}' matches flattened source path '{1}' by name, but the types differ ('{2}' vs '{3}'). Flattening requires an exact type match, so the member is not mapped.",
+        category: Category_MemberMatching,
+        defaultSeverity: DiagnosticSeverity.Warning,
+        isEnabledByDefault: true,
+        description: "Flattening only maps a nested source property when its type exactly matches the destination member's type. Change one of the types, add a [ForgeMap] with a compatible source, or map the member in an after-hook.");
+
+    /// <summary>
     /// FKF700 (Error): Dictionary key type is not string.
     /// </summary>
     public static readonly DiagnosticDescriptor DictionaryKeyTypeNotString = new(
@@ -1165,6 +1205,19 @@ public static class ForgeDiagnostics
         isEnabledByDefault: true,
         description: "[ForgeIncludes] can only be used on classes decorated with [Forge]. The class must be a static partial class with the [Forge] attribute to use [ForgeIncludes].");
 
+    /// <summary>
+    /// FKF543 (Warning): A compatible method in an included profile class could not be extracted
+    /// (it has errors), so none of its assignments are inherited.
+    /// </summary>
+    public static readonly DiagnosticDescriptor IncludesProfileMethodFailed = new(
+        id: "FKF543",
+        title: "Included profile method could not be extracted",
+        messageFormat: "Assignments from '{0}' in included profile '{1}' were not inherited because that method could not be generated. Fix the diagnostics reported on '{0}'.",
+        category: Category_Includes,
+        defaultSeverity: DiagnosticSeverity.Warning,
+        isEnabledByDefault: true,
+        description: "A profile method is type-compatible with this forge method, but it has errors of its own and produced no mapping. None of its assignments are inherited until those errors are fixed.");
+
     // ─── Polymorphic Mapping ────────────────────────────────────────────────
 
     /// <summary>
@@ -1262,6 +1315,19 @@ public static class ForgeDiagnostics
         defaultSeverity: DiagnosticSeverity.Error,
         isEnabledByDefault: true,
         description: "[ForgePolymorphic] can only be used on methods in classes decorated with [Forge]. The containing class must be a static partial class with the [Forge] attribute.");
+
+    /// <summary>
+    /// FKF808 (Error): A [ForgePolymorphic] attribute has arguments that cannot be used
+    /// (non-class derived type or null method name).
+    /// </summary>
+    public static readonly DiagnosticDescriptor PolymorphicInvalidArguments = new(
+        id: "FKF808",
+        title: "Invalid ForgePolymorphic arguments",
+        messageFormat: "[ForgePolymorphic] on method '{0}' has invalid arguments: {1}",
+        category: Category_Polymorphic,
+        defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true,
+        description: "[ForgePolymorphic] requires a named derived source type (class, record, or interface) and a non-null mapping method name. Use typeof(DerivedType) and nameof(MappingMethod).");
 
 }
 

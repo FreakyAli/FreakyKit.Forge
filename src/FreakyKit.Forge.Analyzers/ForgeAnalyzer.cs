@@ -29,6 +29,7 @@ public sealed class ForgeAnalyzer : DiagnosticAnalyzer
             ForgeDiagnostics.PrivateMethodIgnored,
             ForgeDiagnostics.PrivateVisibilityEnabled,
             ForgeDiagnostics.ForgeMethodDeclaresBody,
+            ForgeDiagnostics.ForgeMethodInvalidShape,
             ForgeDiagnostics.ForgeMethodNameOverloaded,
             ForgeDiagnostics.UpdateModeActivated,
             ForgeDiagnostics.UpdateDestinationNoSettableMembers,
@@ -80,6 +81,7 @@ public sealed class ForgeAnalyzer : DiagnosticAnalyzer
             ForgeDiagnostics.AmbiguousFlatteningAutoResolved,
             ForgeDiagnostics.DeepFlatteningDetected,
             ForgeDiagnostics.FlatteningDepthLimitExceeded,
+            ForgeDiagnostics.FlatteningTypeMismatch,
             ForgeDiagnostics.PolymorphicMethodNotFound,
             ForgeDiagnostics.PolymorphicReturnTypeMismatch,
             ForgeDiagnostics.PolymorphicSourceTypeMismatch,
@@ -88,7 +90,9 @@ public sealed class ForgeAnalyzer : DiagnosticAnalyzer
             ForgeDiagnostics.PolymorphicExpressionNotSupported,
             ForgeDiagnostics.PolymorphicDuplicateSourceType,
             ForgeDiagnostics.ForgePolymorphicWithoutForgeClass,
+            ForgeDiagnostics.PolymorphicInvalidArguments,
             ForgeDiagnostics.LossyImplicitConversion,
+            ForgeDiagnostics.UnsupportedForgeMethodType,
             ForgeDiagnostics.IncludesForgeClassNotFound,
             ForgeDiagnostics.IncludesClassNotForge,
             ForgeDiagnostics.CircularForgeIncludesProfile,
@@ -98,7 +102,8 @@ public sealed class ForgeAnalyzer : DiagnosticAnalyzer
             ForgeDiagnostics.IncludesDestMemberNotFound,
             ForgeDiagnostics.IncludesConstructorHandlesMember,
             ForgeDiagnostics.IncludesInitOnlyInUpdateSkipped,
-            ForgeDiagnostics.IncludesDiamondDedup
+            ForgeDiagnostics.IncludesDiamondDedup,
+            ForgeDiagnostics.IncludesProfileMethodFailed
         );
 
     public override void Initialize(AnalysisContext context)

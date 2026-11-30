@@ -285,8 +285,17 @@ public sealed class ForgeGenerator : IIncrementalGenerator
             // Private filter (analyzer handles FKF010)
             if (method.DeclaredAccessibility == Accessibility.Private && !includePrivate) continue;
 
-            // Shape filter
-            if (!isCandidate) continue;
+            // Shape filter — only [ForgeMethod]-attributed methods reach here without a valid shape
+            if (!isCandidate)
+            {
+                // FKF021: [ForgeMethod] on a method the generator cannot implement
+                diagnostics.Add(Diagnostic.Create(
+                    ForgeDiagnostics.ForgeMethodInvalidShape,
+                    GetSafeLocation(method),
+                    method.Name,
+                    GetForgeMethodShapeViolation(method) ?? "does not have a valid forge method shape"));
+                continue;
+            }
 
             // Body check (analyzer handles FKF020)
             if (HasImplementationBody(method, ct))
@@ -304,6 +313,21 @@ public sealed class ForgeGenerator : IIncrementalGenerator
                 overloadCandidates[method.Name] = bucket;
             }
             bucket.Add(method);
+        }
+
+        // FKF021: [ForgeMethod] on methods that are not static partial declarations never reach the
+        // loop above. Bodied partials are excluded here — they are reported as FKF020 instead.
+        foreach (var method in type.GetMembers().OfType<IMethodSymbol>())
+        {
+            if (method.IsStatic && method.IsPartialDefinition) continue;
+            if (!HasForgeAttribute(method)) continue;
+            if (IsPartialWithBody(method, ct)) continue;
+
+            diagnostics.Add(Diagnostic.Create(
+                ForgeDiagnostics.ForgeMethodInvalidShape,
+                GetSafeLocation(method),
+                method.Name,
+                GetForgeMethodShapeViolation(method) ?? "does not have a valid forge method shape"));
         }
 
         // FKF030: overload detection
@@ -614,6 +638,26 @@ public sealed class ForgeGenerator : IIncrementalGenerator
             destParameterName = "";
         }
 
+        // FKF204: source/destination is not a named type (array ↔ object, type parameter, pointer, dynamic)
+        if (sourceType is null)
+        {
+            diagnostics.Add(Diagnostic.Create(
+                ForgeDiagnostics.UnsupportedForgeMethodType,
+                GetSafeLocation(method),
+                method.Name,
+                "source",
+                method.Parameters[0].Type.ToDisplayString()));
+        }
+        if (destType is null)
+        {
+            var rawDestType = isUpdate ? method.Parameters[1].Type : method.ReturnType;
+            diagnostics.Add(Diagnostic.Create(
+                ForgeDiagnostics.UnsupportedForgeMethodType,
+                GetSafeLocation(method),
+                method.Name,
+                "destination",
+                rawDestType.ToDisplayString()));
+        }
         if (sourceType is null || destType is null)
             return (null, diagnostics);
 
@@ -721,7 +765,9 @@ public sealed class ForgeGenerator : IIncrementalGenerator
                 // Try flattening: dest "AddressCity" → source "Address.City"
                 bool depthLimitExceeded = false;
                 bool ambiguousFlattening = false;
-                if (allowFlattening && TryResolveFlattenedMapping(sourceType, key, destMember.Type, srcParamName, out var flattenExpr, out var flatteningDepth, out var flatteningPath, out depthLimitExceeded, out ambiguousFlattening))
+                string? flatteningMismatchPath = null;
+                ITypeSymbol? flatteningMismatchType = null;
+                if (allowFlattening && TryResolveFlattenedMapping(sourceType, key, destMember.Type, srcParamName, out var flattenExpr, out var flatteningDepth, out var flatteningPath, out depthLimitExceeded, out ambiguousFlattening, out flatteningMismatchPath, out flatteningMismatchType))
                 {
                     // FKF530: Ambiguous flattening detected
                     if (ambiguousFlattening)
@@ -804,6 +850,18 @@ public sealed class ForgeGenerator : IIncrementalGenerator
                         ForgeDiagnostics.FlatteningDepthLimitExceeded,
                         GetSafeLocation(method),
                         destMember.Name));
+                }
+
+                // FKF544: a flattened path matched by name but not by type
+                if (allowFlattening && flatteningMismatchPath != null && flatteningMismatchType != null)
+                {
+                    diagnostics.Add(Diagnostic.Create(
+                        ForgeDiagnostics.FlatteningTypeMismatch,
+                        GetSafeLocation(method),
+                        destMember.Name,
+                        flatteningMismatchPath,
+                        flatteningMismatchType.ToDisplayString(),
+                        destMember.Type.ToDisplayString()));
                 }
 
                 // FKF100: handled by analyzer — generator just skips
@@ -1912,13 +1970,39 @@ public sealed class ForgeGenerator : IIncrementalGenerator
 
         foreach (var attr in polymorphicAttrs)
         {
-            if (attr.ConstructorArguments.Length < 2) continue;
+            // FKF808: malformed attribute arguments
+            if (attr.ConstructorArguments.Length < 2)
+            {
+                diagnostics.Add(Diagnostic.Create(
+                    ForgeDiagnostics.PolymorphicInvalidArguments,
+                    location,
+                    method.Name,
+                    "the attribute arguments could not be resolved; expected (typeof(DerivedType), nameof(MappingMethod))"));
+                continue;
+            }
 
             var derivedTypeArg = attr.ConstructorArguments[0];
             var methodNameArg = attr.ConstructorArguments[1];
 
-            if (derivedTypeArg.Value is not INamedTypeSymbol derivedSourceType) continue;
-            if (methodNameArg.Value is not string targetMethodName) continue;
+            if (derivedTypeArg.Value is not INamedTypeSymbol derivedSourceType)
+            {
+                var found = (derivedTypeArg.Value as ITypeSymbol)?.ToDisplayString() ?? "null";
+                diagnostics.Add(Diagnostic.Create(
+                    ForgeDiagnostics.PolymorphicInvalidArguments,
+                    location,
+                    method.Name,
+                    $"the derived source type must be a class, record, or interface (found '{found}')"));
+                continue;
+            }
+            if (methodNameArg.Value is not string targetMethodName)
+            {
+                diagnostics.Add(Diagnostic.Create(
+                    ForgeDiagnostics.PolymorphicInvalidArguments,
+                    location,
+                    method.Name,
+                    $"the mapping method name for derived type '{derivedSourceType.Name}' must not be null"));
+                continue;
+            }
 
             var derivedFqn = derivedSourceType.ToDisplayString();
             var derivedShort = derivedSourceType.Name;
@@ -3413,13 +3497,18 @@ public sealed class ForgeGenerator : IIncrementalGenerator
         out int flatteningDepth,
         out string? flatteningPath,
         out bool depthLimitExceeded,
-        out bool ambiguousFlatteningDetected)
+        out bool ambiguousFlatteningDetected,
+        out string? typeMismatchPath,
+        out ITypeSymbol? typeMismatchSourceType)
     {
         flattenExpression = "";
         flatteningDepth = 0;
         flatteningPath = null;
         depthLimitExceeded = false;
         ambiguousFlatteningDetected = false;
+        typeMismatchPath = null;
+        typeMismatchSourceType = null;
+        var typeMismatches = new List<(string Path, ITypeSymbol Type)>();
 
         // Recursively search all nested levels
         var result = TryResolveFlattenedMappingRecursive(
@@ -3431,6 +3520,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
             intermediateChain: new List<ITypeSymbol>(),
             depth: 0,
             pathParts: new List<string>(),
+            typeMismatches: typeMismatches,
             depthExceeded: out depthLimitExceeded,
             ambiguousMatch: out ambiguousFlatteningDetected);
 
@@ -3440,6 +3530,16 @@ public sealed class ForgeGenerator : IIncrementalGenerator
             flatteningDepth = result.Depth;
             flatteningPath = result.ResolvedPath;
             return true;
+        }
+
+        // No path resolved — surface the first nested name match that failed only on type (FKF544).
+        // Top-level (single-segment) matches are not flattening and are reported by other diagnostics.
+        foreach (var mismatch in typeMismatches)
+        {
+            if (mismatch.Path.IndexOf('.') < 0) continue;
+            typeMismatchPath = mismatch.Path;
+            typeMismatchSourceType = mismatch.Type;
+            break;
         }
 
         return false;
@@ -3459,6 +3559,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
         List<ITypeSymbol> intermediateChain,
         int depth,
         List<string> pathParts,
+        List<(string Path, ITypeSymbol Type)> typeMismatches,
         out bool depthExceeded,
         out bool ambiguousMatch)
     {
@@ -3527,6 +3628,8 @@ public sealed class ForgeGenerator : IIncrementalGenerator
                         ResolvedPath = path
                     };
                 }
+                // Name matches but type differs — record it so the caller can report FKF544
+                typeMismatches.Add((string.Join(".", new List<string>(pathParts) { prop.Name }), prop.Type));
                 continue;
             }
 
@@ -3551,6 +3654,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
                     nextChain,
                     depth + 1,
                     nextPathParts,
+                    typeMismatches,
                     out var nestedDepthExceeded,
                     out var nestedAmbiguous);
 
@@ -3833,6 +3937,42 @@ public sealed class ForgeGenerator : IIncrementalGenerator
         if (method.ReturnsVoid && method.Parameters.Length == 2)
             return true;
 
+        return false;
+    }
+
+    /// <summary>
+    /// Describes why a method does not have a valid forge method shape, phrased to complete
+    /// "Method 'X' has [ForgeMethod] but ...". Returns null when the shape is valid.
+    /// Must stay in sync with <see cref="IsForgeMethodShape"/>.
+    /// </summary>
+    private static string? GetForgeMethodShapeViolation(IMethodSymbol method)
+    {
+        if (!method.IsStatic)
+            return "is not static";
+        if (!method.IsPartialDefinition)
+            return "is not declared partial";
+        if (method.TypeParameters.Length != 0)
+            return "is generic (forge methods cannot declare type parameters)";
+        if (method.ReturnsVoid && method.Parameters.Length != 2)
+            return $"returns void and has {method.Parameters.Length} parameter(s) (update methods need exactly two: source and destination)";
+        if (!method.ReturnsVoid && method.Parameters.Length != 1)
+            return $"returns a value and has {method.Parameters.Length} parameter(s) (create methods need exactly one: the source)";
+        return null;
+    }
+
+    /// <summary>
+    /// True when a method is declared with the <c>partial</c> modifier and has a body
+    /// (a user-written implementation part). These are reported as FKF020, not FKF021.
+    /// </summary>
+    private static bool IsPartialWithBody(IMethodSymbol method, System.Threading.CancellationToken ct)
+    {
+        foreach (var syntaxRef in method.DeclaringSyntaxReferences)
+        {
+            if (syntaxRef.GetSyntax(ct) is MethodDeclarationSyntax mds &&
+                mds.Modifiers.Any(SyntaxKind.PartialKeyword) &&
+                (mds.Body != null || mds.ExpressionBody != null))
+                return true;
+        }
         return false;
     }
 
@@ -5398,7 +5538,15 @@ public sealed class ForgeGenerator : IIncrementalGenerator
                 }
 
                 if (profileMethodModel == null)
+                {
+                    // FKF543: compatible profile method failed extraction — nothing is inherited from it
+                    diagnostics.Add(Diagnostic.Create(
+                        ForgeDiagnostics.IncludesProfileMethodFailed,
+                        GetSafeLocation(method),
+                        profileMethod.Name,
+                        profileFqn));
                     continue;
+                }
 
                 // Merge assignments, adjusting source parameter name
                 foreach (var assignment in profileMethodModel.Assignments)

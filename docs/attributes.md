@@ -301,6 +301,7 @@ public static partial class PersonForges
 | `FKF540` | Info | Inherited assignment skipped — constructor already provides member |
 | `FKF541` | Info | Inherited init-only assignment skipped in update method |
 | `FKF542` | Info | Inherited assignment deduplicated (diamond include) |
+| `FKF543` | Warning | Compatible included method has errors — none of its assignments are inherited |
 
 ---
 
@@ -440,6 +441,7 @@ public static partial Dest ToDto(Source source);
 
 - **FKF531 (Info)** — Deep flattening detected on a destination member (3+ levels of nesting). This is informational only — no action required, but you may want to consider if a simpler structure would be clearer.
 - **FKF532 (Error)** — Flattening nesting depth limit exceeded (>10 levels). Flattening is limited to 10 levels. Restructure the source type hierarchy or use nested forging instead.
+- **FKF544 (Warning)** — A flattened source path matches the destination member by name but its type differs (e.g. `Address.Zip` is `int`, `AddressZip` is `string`). Flattening requires an exact type match, so the member is left unmapped.
 - **FKF530 (Error)** — Ambiguous flattening detected. When multiple source property paths could match a destination member name prefix, the generator requires explicit resolution. See below for three fix strategies.
 
 **Handling Ambiguous Flattening (FKF530):**
@@ -1352,6 +1354,7 @@ public static partial IAnimalDto MapAny(Animal source);
 | `FKF805` | Error | `GenerateExpression = true` on polymorphic method |
 | `FKF806` | Error | Duplicate derived source type |
 | `FKF807` | Error | `[ForgePolymorphic]` on a method without `[Forge]` on containing class |
+| `FKF808` | Error | Invalid arguments (non-class derived type or `null` method name) |
 
 ---
 
