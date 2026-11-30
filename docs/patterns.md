@@ -2,6 +2,8 @@
 
 Copy-paste recipes for the most frequent Forge use cases. Each pattern is self-contained — paste it into your project and adapt the type names.
 
+Every recipe here is compiled, run, and checked against its expected output by `tests/FreakyKit.Forge.Integration.Tests/Runtime/PatternRuntimeTests.cs`. If you change a recipe, change its test too.
+
 > **Migrating from another library?** See the dedicated migration guides: [AutoMapper](migrate-from-automapper.md) · [Mapperly](migrate-from-mapperly.md) · [Mapster](migrate-from-mapster.md) · [Facet](migrate-from-facet.md)
 
 ---
@@ -246,6 +248,11 @@ public static partial class AuditForges
 {
     public static partial AuditDto ToDto(AuditEntry source);
 
+    // Declare the hooks (C# requires a declaration for every partial method)...
+    static partial void OnBeforeToDto(AuditEntry source);
+    static partial void OnAfterToDto(AuditEntry source, AuditDto result);
+
+    // ...then implement them (here, or in another part of the same partial class)
     static partial void OnBeforeToDto(AuditEntry source)
     {
         // Validate or log before mapping

@@ -126,7 +126,7 @@ With `AllowFlattening = true`, unmatched destination members are matched by deco
 
 ## Nested Forging
 
-With `AllowNestedForging = true`, type-mismatched members are converted by calling another forge method in the same class (or included via `[ForgeUses]`). Null-safe: `source.X != null ? Convert(source.X) : null`.
+With `AllowNestedForging = true`, type-mismatched members are converted by calling another forge method in the same class (or included via `[ForgeUses]`). Nullable reference annotations are ignored when matching (`Address?` uses a method taking `Address`; `List<Address?>` works). Null-safe: `source.X != null ? Convert(source.X) : null`.
 
 ## Collection Mapping
 
@@ -155,6 +155,7 @@ Supports `Dictionary<string, object>` and `Dictionary<string, string>` as source
 Convention-based partial methods:
 - `static partial void OnBefore{MethodName}({SourceType} source)` — called before assignments.
 - `static partial void OnAfter{MethodName}({SourceType} source, {DestType} result)` — called after assignments.
+- Declare each hook (`static partial void OnAfterToDto(...);`) and implement it separately — a bodied partial with no declaration doesn't compile (CS0759).
 
 ## Extension Methods
 

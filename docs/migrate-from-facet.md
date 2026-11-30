@@ -324,6 +324,10 @@ public static partial class PersonForges
 {
     public static partial PersonDto ToDto(Person source);
 
+    // Hooks: declare, then implement
+    static partial void OnBeforeToDto(Person source);
+    static partial void OnAfterToDto(Person source, PersonDto result);
+
     static partial void OnBeforeToDto(Person source) { /* before assignments */ }
     static partial void OnAfterToDto(Person source, PersonDto result) { /* after assignments */ }
 }

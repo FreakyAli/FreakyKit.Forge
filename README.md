@@ -599,6 +599,13 @@ public static partial class PersonForges
 
     // Called after mapping assignments, before return
     static partial void OnAfterToDto(Person source, PersonDto result);
+
+    // Implement the hooks you declared (here or in another part of the class).
+    // A declared hook with no implementation is simply not called.
+    static partial void OnAfterToDto(Person source, PersonDto result)
+    {
+        // e.g. set computed values or log — runs after the generated assignments
+    }
 }
 ```
 
@@ -839,9 +846,9 @@ src/
   FreakyKit.Forge.Diagnostics/  # Shared diagnostic descriptors (NuGet: FreakyKit.Forge.Diagnostics)
   FreakyKit.Forge.Conventions/  # Optional naming conventions (NuGet: FreakyKit.Forge.Conventions)
 tests/
-  FreakyKit.Forge.Analyzers.Tests/   # 199 tests
+  FreakyKit.Forge.Analyzers.Tests/   # 201 tests
   FreakyKit.Forge.Generator.Tests/   # 489 tests
-  FreakyKit.Forge.Integration.Tests/ # 51 tests
+  FreakyKit.Forge.Integration.Tests/ # 97 tests — incl. Runtime/: generated mappers compiled, loaded, and executed
   FreakyKit.Forge.EFCore.Tests/      # 8 tests — projection expressions verified against real EF Core 8 + Sqlite
 ```
 

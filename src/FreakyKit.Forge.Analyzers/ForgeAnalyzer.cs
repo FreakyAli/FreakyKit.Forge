@@ -245,6 +245,13 @@ public sealed class ForgeAnalyzer : DiagnosticAnalyzer
             bool looksLikeForgeShape = looksLikeCreateShape || looksLikeUpdateShape;
             if (!looksLikeForgeShape && !hasForgeAttr) continue;
 
+            // Void OnBefore*/OnAfter* methods are hooks, not forge methods (the generator skips them
+            // the same way). A bodied hook without a declaration is a plain C# error (CS0759); calling
+            // it "a forge method with a body" would be wrong.
+            if (!hasForgeAttr && impl.ReturnsVoid &&
+                (impl.Name.StartsWith("OnBefore") || impl.Name.StartsWith("OnAfter")))
+                continue;
+
             var loc = impl.Locations.FirstOrDefault();
             if (loc != null)
             {

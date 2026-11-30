@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Runtime scenario tests (`tests/FreakyKit.Forge.Integration.Tests/Runtime/`): generated mappers are compiled, loaded, and executed, and their output is asserted — every `docs/patterns.md` recipe, nullable-reference-type variants, and feature combinations
 - `[ForgeIncludes]` attribute for mapping profiles / inheritance — inherit base-type property assignments from other forge classes
 - FKF533–FKF542 diagnostics for `[ForgeIncludes]` validation and merge feedback (not found, not forge, circular, no compatible method, shadowed, missing [Forge], dest member not found, constructor overlap, init-only in update, diamond dedup)
 - `[ForgePolymorphic]` attribute for derived type dispatch via switch expressions
@@ -27,6 +28,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Nullable reference annotations no longer block matching. With `<Nullable>enable</Nullable>` (the default for new projects), a member declared `Address?` couldn't use a nested forge method taking `Address` (false FKF200), `List<Address?>` elements couldn't be forged, and flattening into a `string?` destination silently left it unmapped. Nested-forge lookup, converter lookup, and flattening now ignore reference `?` annotations
+- The analyzer no longer reports FKF020 on `OnBefore*`/`OnAfter*` hook implementations
+- Hook examples in `docs/patterns.md` and the migration guides showed bodied hooks without a declaration, which doesn't compile (CS0759). They now declare, then implement
 - 20 diagnostics (FKF020, FKF030, FKF040, FKF041, FKF105, FKF200, FKF201, FKF203, FKF400, FKF401, FKF500–FKF502, FKF800–FKF806) were reported by both the analyzer and the generator, so users saw each twice. Each now has a single owner (FKF020 → analyzer, the rest → generator)
 - The analyzer reported a false FKF200 error for enum → string members, which the generator maps (FKF230). With FKF200 owned by the generator, the false error is gone
 - FKF041 (update destination has no settable members) is now reported when every destination member is init-only; previously the generator produced an update method that assigned nothing

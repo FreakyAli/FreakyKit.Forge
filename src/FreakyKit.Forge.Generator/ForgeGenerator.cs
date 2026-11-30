@@ -3538,6 +3538,18 @@ public sealed class ForgeGenerator : IIncrementalGenerator
 
     // ─── Helpers ──────────────────────────────────────────────────────────────
 
+    private static readonly SymbolDisplayFormat TypeIdentityFormat =
+        SymbolDisplayFormat.CSharpErrorMessageFormat.RemoveMiscellaneousOptions(
+            SymbolDisplayMiscellaneousOptions.IncludeNullableReferenceTypeModifier);
+
+    /// <summary>
+    /// Display string used to decide whether two types are "the same" for matching (nested forge
+    /// lookup, converter lookup, flattening). A nullable reference annotation (<c>Address?</c>) is
+    /// not a different type, so it is dropped at every nesting level; <c>int?</c> (Nullable&lt;T&gt;)
+    /// is a different type and is kept.
+    /// </summary>
+    private static string TypeIdentity(ITypeSymbol type) => type.ToDisplayString(TypeIdentityFormat);
+
     /// <summary>
     /// Resolves a type from its <c>ToDisplayString()</c> name (e.g. <c>Ns.Outer.Inner</c>).
     /// <see cref="Compilation.GetTypeByMetadataName"/> needs the metadata name, which separates nested
@@ -3844,7 +3856,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
             if (memberNameLower == remainingKeyLower)
             {
                 // Check type compatibility
-                if (prop.Type.ToDisplayString() == destMemberType.ToDisplayString())
+                if (TypeIdentity(prop.Type) == TypeIdentity(destMemberType))
                 {
                     // Build the access expression with proper null-safety.
                     // Use ?. if we're accessing a property on a reference type (which can be null),
@@ -3962,8 +3974,8 @@ public sealed class ForgeGenerator : IIncrementalGenerator
         List<DiagnosticInfo>? diagnostics = null,
         string? memberName = null)
     {
-        var sourceDisplay = sourceType.ToDisplayString();
-        var destDisplay = destType.ToDisplayString();
+        var sourceDisplay = TypeIdentity(sourceType);
+        var destDisplay = TypeIdentity(destType);
 
         // First search in the current forge class
         foreach (var member in forgeClass.GetMembers())
@@ -3971,8 +3983,8 @@ public sealed class ForgeGenerator : IIncrementalGenerator
             if (member is IMethodSymbol m &&
                 m.IsStatic &&
                 m.Parameters.Length == 1 &&
-                m.Parameters[0].Type.ToDisplayString() == sourceDisplay &&
-                m.ReturnType.ToDisplayString() == destDisplay)
+                TypeIdentity(m.Parameters[0].Type) == sourceDisplay &&
+                TypeIdentity(m.ReturnType) == destDisplay)
             {
                 // Check if it's a partial method (either declaration or has an implementation part)
                 if (m.IsPartialDefinition || m.PartialDefinitionPart != null)
@@ -4000,8 +4012,8 @@ public sealed class ForgeGenerator : IIncrementalGenerator
                         if (member is IMethodSymbol m &&
                             m.IsStatic &&
                             m.Parameters.Length == 1 &&
-                            m.Parameters[0].Type.ToDisplayString() == sourceDisplay &&
-                            m.ReturnType.ToDisplayString() == destDisplay)
+                            TypeIdentity(m.Parameters[0].Type) == sourceDisplay &&
+                            TypeIdentity(m.ReturnType) == destDisplay)
                         {
                             // Check if it's a partial method (either declaration or has an implementation part)
                             if (m.IsPartialDefinition || m.PartialDefinitionPart != null)
@@ -4236,8 +4248,8 @@ public sealed class ForgeGenerator : IIncrementalGenerator
         IReadOnlyList<string>? includedForgeClasses = null)
     {
         converterName = null;
-        var srcDisplay = sourceType.ToDisplayString();
-        var destDisplay = destType.ToDisplayString();
+        var srcDisplay = TypeIdentity(sourceType);
+        var destDisplay = TypeIdentity(destType);
 
         // First search in the current forge class (allow private converters on the same class)
         foreach (var member in forgeClass.GetMembers())
@@ -4247,8 +4259,8 @@ public sealed class ForgeGenerator : IIncrementalGenerator
                 !m.ReturnsVoid &&
                 m.Parameters.Length == 1 &&
                 m.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == "FreakyKit.Forge.ForgeConverterAttribute") &&
-                m.Parameters[0].Type.ToDisplayString() == srcDisplay &&
-                m.ReturnType.ToDisplayString() == destDisplay)
+                TypeIdentity(m.Parameters[0].Type) == srcDisplay &&
+                TypeIdentity(m.ReturnType) == destDisplay)
             {
                 converterName = m.Name;
                 return true;
@@ -4271,8 +4283,8 @@ public sealed class ForgeGenerator : IIncrementalGenerator
                             m.Parameters.Length == 1 &&
                             IsMemberAccessibleFromStaticContext(m, forgeClass.ContainingAssembly) &&
                             m.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == "FreakyKit.Forge.ForgeConverterAttribute") &&
-                            m.Parameters[0].Type.ToDisplayString() == srcDisplay &&
-                            m.ReturnType.ToDisplayString() == destDisplay)
+                            TypeIdentity(m.Parameters[0].Type) == srcDisplay &&
+                            TypeIdentity(m.ReturnType) == destDisplay)
                         {
                             // Converters from included classes must be qualified — the generated code
                             // lives in the consuming forge class, where the bare name does not resolve.

@@ -175,6 +175,8 @@ Update methods skip construction entirely. Assignments go directly to the existi
 
 ## Type Mismatch Resolution
 
+Nullable reference annotations don't count as a type difference anywhere in matching: `Address?` matches a forge method taking `Address`, `List<Address?>` matches `List<Address>`, and a `string` source flattens into a `string?` destination. (`int?` is `Nullable<int>`, a different type, and goes through the nullable-value rules below.)
+
 When source and destination members share a name but have different types, the generator tries the following resolution chain (in order):
 
 1. **Nullable handling** — `Nullable<T>` ↔ `T` conversions
