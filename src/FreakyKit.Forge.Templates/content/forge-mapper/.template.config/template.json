@@ -26,9 +26,15 @@
     "destination": {
       "type": "parameter",
       "datatype": "text",
-      "description": "Destination type to map to.",
+      "description": "Destination type to map to. May be namespace-qualified (e.g. Contracts.PersonDto); method names use the last segment.",
       "defaultValue": "Destination",
-      "replaces": "TemplateDestination"
+      "replaces": "TemplateDestinationType"
+    },
+    "destinationName": {
+      "type": "derived",
+      "valueSource": "destination",
+      "valueTransform": "lastSegment",
+      "replaces": "TemplateDestinationName"
     },
     "update": {
       "type": "parameter",
@@ -47,6 +53,13 @@
       "datatype": "bool",
       "description": "Also add a List<Source> -> List<Destination> method.",
       "defaultValue": "false"
+    }
+  },
+  "forms": {
+    "lastSegment": {
+      "identifier": "replace",
+      "pattern": "^.*[.:]",
+      "replacement": ""
     }
   },
   "postActions": []

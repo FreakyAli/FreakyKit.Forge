@@ -5,9 +5,47 @@ namespace FreakyKit.Forge.Integration.Tests.Runtime;
 /// <summary>
 /// Runs every recipe from docs/patterns.md and checks what the generated code actually does.
 /// If a pattern changes in the docs, change it here too — these tests are the proof the docs work.
+/// <para>
+/// Recipe 10 (EF Core projection) is checked here by compiling the expression and comparing it with the
+/// imperative method; translation to SQL against a real provider is covered by
+/// tests/FreakyKit.Forge.EFCore.Tests. Recipe 13's build-time drift errors are checked by asserting the
+/// scenario fails to build.
+/// </para>
 /// </summary>
 public sealed class PatternRuntimeTests : RuntimeScenarioTestBase
 {
+    // 1. Basic property mapping — static method and the generated extension method
+    [Fact]
+    public void Pattern01_BasicMapping_AndExtensionMethod()
+    {
+        var result = RunScenario("""
+            using FreakyKit.Forge;
+            namespace S
+            {
+                public class Person    { public string Name { get; set; } = ""; public int Age { get; set; } }
+                public class PersonDto { public string Name { get; set; } = ""; public int Age { get; set; } }
+
+                [Forge]
+                public static partial class PersonForges
+                {
+                    public static partial PersonDto ToDto(Person source);
+                }
+
+                public static class Scenario
+                {
+                    public static string Run()
+                    {
+                        var person = new Person { Name = "Ada", Age = 36 };
+                        var dto = PersonForges.ToDto(person);
+                        var dto2 = person.ToDto();
+                        return $"{dto.Name}|{dto.Age}|{dto2.Name}|{dto2.Age}";
+                    }
+                }
+            }
+            """);
+        Assert.Equal("Ada|36|Ada|36", result);
+    }
+
     // 2. Rename properties with [ForgeMap]
     [Fact]
     public void Pattern02_ForgeMapRename()
@@ -248,6 +286,7 @@ public sealed class PatternRuntimeTests : RuntimeScenarioTestBase
     {
         var result = RunScenario("""
             using System;
+            using System.Globalization;
             using FreakyKit.Forge;
             namespace S
             {
@@ -259,7 +298,7 @@ public sealed class PatternRuntimeTests : RuntimeScenarioTestBase
                 {
                     public static partial Dest ToDto(Source source);
                     [ForgeConverter]
-                    public static string DateToString(DateTime value) => value.ToString("yyyy-MM-dd");
+                    public static string DateToString(DateTime value) => value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
                 }
 
                 public static class Scenario
@@ -271,7 +310,8 @@ public sealed class PatternRuntimeTests : RuntimeScenarioTestBase
         Assert.Equal("1815-12-10", result);
     }
 
-    // 10. Expression projection — compile the expression and compare with the imperative method
+    // 10. Expression projection — compile the expression and compare with the imperative method.
+    // EF Core SQL translation is covered by tests/FreakyKit.Forge.EFCore.Tests.
     [Fact]
     public void Pattern10_ExpressionMatchesImperative()
     {
@@ -324,8 +364,9 @@ public sealed class PatternRuntimeTests : RuntimeScenarioTestBase
                     static partial void OnBeforeToDto(AuditEntry source);
                     static partial void OnAfterToDto(AuditEntry source, AuditDto result);
 
-                    static partial void OnBeforeToDto(AuditEntry source) { Log += "before;"; }
-                    static partial void OnAfterToDto(AuditEntry source, AuditDto result) { Log += "after;"; result.Note = "mapped"; }
+                    // The before hook changes the source; the after hook records what was mapped.
+                    static partial void OnBeforeToDto(AuditEntry source) { Log += "before;"; source.Action = source.Action.ToUpperInvariant(); }
+                    static partial void OnAfterToDto(AuditEntry source, AuditDto result) { Log += $"after:{result.Action};"; result.Note = "mapped"; }
                 }
 
                 public static class Scenario
@@ -338,7 +379,9 @@ public sealed class PatternRuntimeTests : RuntimeScenarioTestBase
                 }
             }
             """);
-        Assert.Equal("login|mapped|before;after;", result);
+        // "LOGIN" in the DTO and in the after hook proves the before hook ran before the copy,
+        // and the after hook ran after it.
+        Assert.Equal("LOGIN|mapped|before;after:LOGIN;", result);
     }
 
     // 12. Cross-class nested forging with [ForgeUses]
@@ -378,6 +421,66 @@ public sealed class PatternRuntimeTests : RuntimeScenarioTestBase
             }
             """);
         Assert.Equal("Kyoto|Acme", result);
+    }
+
+    // 13. Strict mapping — a fully mapped strict method builds and runs; [ForgeIgnore] excludes a member
+    [Fact]
+    public void Pattern13_StrictMapping_AllMembersMapped()
+    {
+        var result = RunScenario("""
+            using FreakyKit.Forge;
+            namespace S
+            {
+                public class Person    { public string Name { get; set; } = ""; public int Age { get; set; } [ForgeIgnore] public string InternalNotes { get; set; } = ""; }
+                public class PersonDto { public string Name { get; set; } = ""; public int Age { get; set; } }
+
+                [Forge]
+                public static partial class StrictForges
+                {
+                    [ForgeMethod(StrictMapping = true)]
+                    public static partial PersonDto ToDto(Person source);
+                }
+
+                public static class Scenario
+                {
+                    public static string Run()
+                    {
+                        var dto = StrictForges.ToDto(new Person { Name = "Ada", Age = 36, InternalNotes = "x" });
+                        return $"{dto.Name}|{dto.Age}";
+                    }
+                }
+            }
+            """);
+        Assert.Equal("Ada|36", result);
+    }
+
+    // 13. Strict mapping — drift on either side fails the build (FKF110 / FKF111)
+    [Fact]
+    public void Pattern13_StrictMapping_DriftFailsBuild()
+    {
+        var ex = Assert.ThrowsAny<System.Exception>(() => RunScenario("""
+            using FreakyKit.Forge;
+            namespace S
+            {
+                public class Person    { public string Name { get; set; } = ""; public string Secret { get; set; } = ""; }
+                public class PersonDto { public string Name { get; set; } = ""; public string Email { get; set; } = ""; }
+
+                [Forge]
+                public static partial class StrictForges
+                {
+                    [ForgeMethod(StrictMapping = true)]
+                    public static partial PersonDto ToDto(Person source);
+                }
+
+                public static class Scenario
+                {
+                    public static string Run() => StrictForges.ToDto(new Person()).Name;
+                }
+            }
+            """));
+        Assert.Contains("did not build", ex.Message);
+        Assert.Contains("FKF110", ex.Message);
+        Assert.Contains("FKF111", ex.Message);
     }
 
     // 14. Conditional mapping
@@ -447,13 +550,14 @@ public sealed class PatternRuntimeTests : RuntimeScenarioTestBase
                     {
                         var dict = ConfigForges.ToDict(new AppSettings { Theme = "dark", Retries = 3, Optional = null });
                         var keys = string.Join(",", dict.Keys.OrderBy(k => k));
+                        var values = $"{dict["Theme"]}|{dict["Retries"]}:{dict["Retries"].GetType().Name}";
                         var back = ConfigForges.FromDict(new Dictionary<string, object> { ["theme"] = "light" });
-                        return $"{keys}|{back.Theme}|{back.Retries}";
+                        return $"{keys}|{values}|{back.Theme}|{back.Retries}";
                     }
                 }
             }
             """);
-        Assert.Equal("Retries,Theme|light|0", result);
+        Assert.Equal("Retries,Theme|dark|3:Int32|light|0", result);
     }
 
     // 16. Nullable with default value
@@ -555,6 +659,42 @@ public sealed class PatternRuntimeTests : RuntimeScenarioTestBase
         Assert.Equal("Ida|29|Ida|29", result);
     }
 
+    // 19. Explicit mode — only [ForgeMethod] methods are forged; an unmarked partial keeps its own body
+    [Fact]
+    public void Pattern19_ExplicitMode()
+    {
+        var result = RunScenario("""
+            using FreakyKit.Forge;
+            namespace S
+            {
+                public class Person        { public string Name { get; set; } = ""; }
+                public class PersonDto     { public string Name { get; set; } = ""; }
+                public class PersonSummary { public string Name { get; set; } = ""; }
+
+                [Forge(Mode = ForgeMode.Explicit)]
+                public static partial class SelectiveForges
+                {
+                    [ForgeMethod]
+                    public static partial PersonDto ToDto(Person source);
+
+                    public static partial PersonSummary ToSummary(Person source);
+                    public static partial PersonSummary ToSummary(Person source) => new() { Name = "summary:" + source.Name };
+                }
+
+                public static class Scenario
+                {
+                    public static string Run()
+                    {
+                        var p = new Person { Name = "Ida" };
+                        return $"{SelectiveForges.ToDto(p).Name}|{SelectiveForges.ToSummary(p).Name}";
+                    }
+                }
+            }
+            """);
+        // A generated ToSummary would be a second implementation (CS0757) and the scenario would not build.
+        Assert.Equal("Ida|summary:Ida", result);
+    }
+
     // 20. Reference sharing vs deep copy of collections
     [Fact]
     public void Pattern20_ShareReference()
@@ -647,13 +787,21 @@ public sealed class PatternRuntimeTests : RuntimeScenarioTestBase
             using FreakyKit.Forge;
             namespace S
             {
-                public class BaseEntity { public int Id { get; set; } public DateTime CreatedAt { get; set; } }
-                public class BaseDto    { public int Id { get; set; } public DateTime CreatedAt { get; set; } }
+                // Audit/AuditCreatedBy go beyond the recipe: only the base profile flattens them, so
+                // AuditCreatedBy is set only if the profile's assignments are actually merged. (Id and
+                // CreatedAt would be copied by ordinary inherited-member matching anyway.)
+                public class AuditInfo  { public string CreatedBy { get; set; } = ""; }
+                public class BaseEntity { public int Id { get; set; } public DateTime CreatedAt { get; set; } public AuditInfo Audit { get; set; } = new(); }
+                public class BaseDto    { public int Id { get; set; } public DateTime CreatedAt { get; set; } public string AuditCreatedBy { get; set; } = ""; }
                 public class Person : BaseEntity { public string Name { get; set; } = ""; }
                 public class PersonDto : BaseDto  { public string Name { get; set; } = ""; }
 
                 [Forge]
-                public static partial class BaseForges { public static partial BaseDto ToBaseDto(BaseEntity source); }
+                public static partial class BaseForges
+                {
+                    [ForgeMethod(AllowFlattening = true)]
+                    public static partial BaseDto ToBaseDto(BaseEntity source);
+                }
 
                 [Forge]
                 [ForgeIncludes(typeof(BaseForges))]
@@ -663,12 +811,13 @@ public sealed class PatternRuntimeTests : RuntimeScenarioTestBase
                 {
                     public static string Run()
                     {
-                        var dto = PersonForges.ToDto(new Person { Id = 7, CreatedAt = new DateTime(2020, 1, 2), Name = "Neo" });
-                        return $"{dto.Id}|{dto.CreatedAt:yyyy-MM-dd}|{dto.Name}";
+                        var created = new DateTime(2020, 1, 2);
+                        var dto = PersonForges.ToDto(new Person { Id = 7, CreatedAt = created, Name = "Neo", Audit = new AuditInfo { CreatedBy = "ops" } });
+                        return $"{dto.Id}|{dto.CreatedAt == created}|{dto.Name}|{dto.AuditCreatedBy}";
                     }
                 }
             }
             """);
-        Assert.Equal("7|2020-01-02|Neo", result);
+        Assert.Equal("7|True|Neo|ops", result);
     }
 }

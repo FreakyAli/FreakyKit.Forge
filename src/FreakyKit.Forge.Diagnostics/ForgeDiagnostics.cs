@@ -1027,7 +1027,7 @@ public static class ForgeDiagnostics
         category: Category_MemberMatching,
         defaultSeverity: DiagnosticSeverity.Error,
         isEnabledByDefault: true,
-        description: "More than one complete source path (every segment matches and the final property type equals the destination type) resolves the destination member. Forge will not pick one silently. Exclude one path with [ForgeIgnore] on its source property, rename a member, or map the member in an after-hook.");
+        description: "More than one complete source path (every segment matches and the final property type equals the destination type) resolves the destination member. Forge will not pick one silently. Exclude one path with [ForgeIgnore] on its source property, or rename a member so only one path matches. To set the member yourself instead, first exclude it from automatic mapping with [ForgeIgnore] on the destination member, then assign it in an after-hook.");
 
     /// <summary>
     /// FKF531 (Info): Deep flattening (3+ levels) was detected on a destination member.
@@ -1103,6 +1103,18 @@ public static class ForgeDiagnostics
         defaultSeverity: DiagnosticSeverity.Error,
         isEnabledByDefault: true,
         description: "ReturnNull policy cannot be used with non-nullable destination types. Change to UseDefault, Skip, or Throw, or make the type nullable.");
+
+    /// <summary>
+    /// FKF703 (Warning): A dictionary-to-object destination member can't be set after construction.
+    /// </summary>
+    public static readonly DiagnosticDescriptor DictionaryMemberNotSettable = new(
+        id: "FKF703",
+        title: "Dictionary destination member can't be set",
+        messageFormat: "Member '{0}' of '{1}' is {2} and can't be set from the dictionary; it keeps its initial value",
+        category: Category_TypeSafety,
+        defaultSeverity: DiagnosticSeverity.Warning,
+        isEnabledByDefault: true,
+        description: "Dictionary-to-object methods create the object and then assign each value found in the dictionary. Get-only and init-only properties, setters the forge class can't access, and readonly fields can't be assigned that way. Give the member a setter the forge class can access if it should be filled from the dictionary.");
 
     // ─── Mapping Profiles / Inheritance ([ForgeIncludes]) ──────────────────
 
@@ -1354,7 +1366,7 @@ public static class ForgeDiagnostics
         category: Category_Polymorphic,
         defaultSeverity: DiagnosticSeverity.Error,
         isEnabledByDefault: true,
-        description: "[ForgePolymorphic] requires a named derived source type (class, record, or interface) and a non-null mapping method name. Use typeof(DerivedType) and nameof(MappingMethod).");
+        description: "[ForgePolymorphic] requires a named derived source type (a class, record, struct, or interface — not an array, pointer, or type parameter) and a non-null mapping method name. An interface or other type that isn't assignable to the source parameter is reported as FKF802. Use typeof(DerivedType) and nameof(MappingMethod).");
 
 }
 

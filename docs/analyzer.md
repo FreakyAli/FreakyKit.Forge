@@ -12,7 +12,7 @@ The list lives in `ForgeAnalyzer.GeneratorOwnedIds`. The analyzer test base runs
 
 ## Shared matching rules
 
-Rules that decide whether or how a member maps are implemented once in `src/Shared/ForgeMatching.cs`, a source file compiled into both the analyzer and the generator. Today that covers flattening (path resolution, inherited properties, `[ForgeIgnore]` on the source side, nullable-annotation-insensitive type comparison), so the analyzer's FKF100/FKF043/FKF110 decisions about flattened members always match what the generator produced. Other matching steps still have separate implementations; moving them is tracked as #25 in the plan.
+Rules that decide whether or how a member maps are implemented once in `src/Shared/ForgeMatching.cs`, a source file compiled into both the analyzer and the generator. Today that covers flattening (path resolution, inherited properties, getter accessibility, `[ForgeIgnore]` on the source side, nullable-annotation-insensitive type comparison), member accessibility from the forge assembly (including `[InternalsVisibleTo]`), `[ForgeMap]` names, and read-only/init-only detection of destination members (base types included, most-derived declaration wins). So the analyzer's FKF100/FKF043/FKF110 decisions about flattened members, and its FKF107/FKF108 decisions about accessors, match what the generator produced. Other matching steps (the member-collection loop, nested-forge and converter lookup, constructor selection) still have separate implementations; moving them is tracked as #25 in the plan.
 
 ## What It Checks
 
@@ -85,7 +85,7 @@ The analyzer mirrors the generator's resolution chain. When a name-matched pair 
 3. Collection type mapping (both sides are collection types)
 4. Type converter (`[ForgeConverter]` method exists)
 5. Nested forge method exists (reports `FKF300` if `AllowNestedForging` is false)
-6. Incompatible types (`FKF200` error)
+6. Incompatible types — no conversion applies. The **generator** reports this as `FKF200` (Error); the analyzer recognizes the case but doesn't report it, so the error appears once.
 
 This ensures the analyzer diagnostics stay in sync with what the generator would actually produce.
 

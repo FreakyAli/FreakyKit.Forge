@@ -8,15 +8,18 @@ using Microsoft.EntityFrameworkCore;
 var builder = WebApplication.CreateBuilder(args);
 
 // ─── Database ───────────────────────────────────────────────────────────────
-// Sqlite in-memory keeps the sample self-contained. An in-memory Sqlite database
-// lives only as long as its connection, so one connection is opened up front and
-// shared for the lifetime of the app (registering it in DI disposes it on shutdown).
+// Sqlite in-memory keeps the sample self-contained. A named, shared-cache in-memory
+// database is visible to every connection that uses the same connection string, and it
+// lives as long as at least one of those connections is open. So one keep-alive
+// connection is opened here and held until the app stops (`using` disposes it after
+// app.Run() returns), while each DbContext opens its own connection from the connection
+// string. A single SqliteConnection must not be shared by concurrent requests.
 // Unlike the EF "InMemory" provider, Sqlite really translates queries to SQL, so a
 // projection that can't be translated fails loudly instead of quietly running in memory.
-var connection = new SqliteConnection("DataSource=:memory:");
-connection.Open();
-builder.Services.AddSingleton(connection);
-builder.Services.AddDbContext<ShopDbContext>(options => options.UseSqlite(connection));
+const string connectionString = "Data Source=ForgeEFCoreSample;Mode=Memory;Cache=Shared";
+using var keepAliveConnection = new SqliteConnection(connectionString);
+keepAliveConnection.Open();
+builder.Services.AddDbContext<ShopDbContext>(options => options.UseSqlite(connectionString));
 
 // Write enums as their names ("Shipped") rather than numbers.
 builder.Services.ConfigureHttpJsonOptions(o =>

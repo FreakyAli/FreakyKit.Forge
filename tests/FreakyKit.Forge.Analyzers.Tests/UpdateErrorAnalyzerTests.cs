@@ -52,7 +52,7 @@ public sealed class UpdateErrorAnalyzerTests : AnalyzerTestBase
             }
             """;
 
-        AssertNotContainsDiagnostic(source, "FKF041");
+        AssertToolchainNotContainsDiagnostic(source, "FKF041");
     }
 
     [Fact]
@@ -82,7 +82,7 @@ public sealed class UpdateErrorAnalyzerTests : AnalyzerTestBase
             """;
 
         // At least one settable member (Name), so no FKF041
-        AssertNotContainsDiagnostic(source, "FKF041");
+        AssertToolchainNotContainsDiagnostic(source, "FKF041");
     }
 
     [Fact]
@@ -108,7 +108,7 @@ public sealed class UpdateErrorAnalyzerTests : AnalyzerTestBase
             """;
 
         // FKF041 only applies to update shape, not create shape
-        AssertNotContainsDiagnostic(source, "FKF041");
+        AssertToolchainNotContainsDiagnostic(source, "FKF041");
     }
 
     [Fact]
@@ -174,7 +174,7 @@ public sealed class UpdateErrorAnalyzerTests : AnalyzerTestBase
             }
             """;
 
-        AssertNotContainsDiagnostic(source, "FKF041");
+        AssertToolchainNotContainsDiagnostic(source, "FKF041");
     }
 
     [Fact]
@@ -224,6 +224,6 @@ public sealed class UpdateErrorAnalyzerTests : AnalyzerTestBase
             }
             """;
 
-        AssertNotContainsDiagnostic(source, "FKF041");
+        AssertToolchainNotContainsDiagnostic(source, "FKF041");
     }
 }

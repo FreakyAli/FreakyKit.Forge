@@ -1572,6 +1572,74 @@ public sealed class ExpressionGeneratorTests : GeneratorTestBase
     }
 
     [Fact]
+    public void FKF514_OnlyMemberIsAnEmptyNestedProjection_EmitsWarning_AndNoProperty()
+    {
+        // The nested mapper's only member uses a converter (no expression-tree form), so inlining it would
+        // project `new AddressDto()` with no source data. The outer member is excluded instead, leaving
+        // the outer projection empty → FKF514.
+        const string source = """
+            using System;
+            using FreakyKit.Forge;
+            namespace TestNs
+            {
+                public class Address    { public DateTime Since { get; set; } }
+                public class AddressDto { public string Since { get; set; } = ""; }
+                public class Person     { public Address Home { get; set; } = new(); }
+                public class PersonDto  { public AddressDto? Home { get; set; } }
+
+                [Forge]
+                public static partial class Forges
+                {
+                    [ForgeConverter] public static string Format(DateTime value) => value.ToString("O");
+                    public static partial AddressDto ToAddressDto(Address source);
+
+                    [ForgeMethod(AllowNestedForging = true, GenerateExpression = true)]
+                    public static partial PersonDto ToDto(Person source);
+                }
+            }
+            """;
+
+        var result = RunGenerator(source);
+        AssertNoErrors(result);
+
+        Assert.Contains(result.Diagnostics, d => d.Id == "FKF506" && d.GetMessage().Contains("Home.Since"));
+        Assert.Contains(result.Diagnostics, d => d.Id == "FKF506" && d.GetMessage().Contains("'Home'") && d.GetMessage().Contains("no member of 'AddressDto'"));
+        var fkf514 = Assert.Single(result.Diagnostics, d => d.Id == "FKF514");
+        Assert.Contains("'ToDto'", fkf514.GetMessage());
+        Assert.DoesNotContain("ToDtoExpression", AssertSingleGeneratedFile(result));
+    }
+
+    [Fact]
+    public void FKF506_NestedMemberWithIgnoreIfNull_ReportedOnce()
+    {
+        const string source = """
+            using FreakyKit.Forge;
+            namespace TestNs
+            {
+                public class Address    { public string City { get; set; } = ""; }
+                public class AddressDto { public string City { get; set; } = ""; }
+                public class Person     { public string Name { get; set; } = ""; [ForgeMap("Home", IgnoreIfNull = ForgePolicy.True)] public Address? Home { get; set; } }
+                public class PersonDto  { public string Name { get; set; } = ""; public AddressDto? Home { get; set; } }
+
+                [Forge]
+                public static partial class Forges
+                {
+                    public static partial AddressDto ToAddressDto(Address source);
+
+                    [ForgeMethod(AllowNestedForging = true, GenerateExpression = true)]
+                    public static partial PersonDto ToDto(Person source);
+                }
+            }
+            """;
+
+        var result = RunGenerator(source);
+        AssertNoErrors(result);
+        var fkf506 = Assert.Single(result.Diagnostics, d => d.Id == "FKF506");
+        Assert.Contains("'Home'", fkf506.GetMessage());
+        Assert.Contains("IgnoreIfNull", fkf506.GetMessage());
+    }
+
+    [Fact]
     public void FKF514_CollectionProjection_EmitsWarning()
     {
         const string source = """

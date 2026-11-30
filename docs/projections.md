@@ -31,7 +31,9 @@ The expression property is named `{MethodName}Expression` — so `ToDto` produce
 EF Core 8 + Sqlite that uses `GenerateExpression = true` end to end — flat, flattened, nested-object,
 and collection projections, each passed straight to `IQueryable.Select(...)`. Run it with
 `dotnet run --project samples/FreakyKit.Forge.Samples.EFCore`, then open `/sql` to see the single
-SQL statement behind each endpoint, and `/orders/imperative` to compare with `Include()` plus
+SQL statement behind the customer list, order list, and order detail projections (the detail query is
+shown without the row limit that `FirstOrDefaultAsync` adds in the endpoint), next to the `Include()`
+query of the imperative version, and `/orders/imperative` to compare with `Include()` plus
 in-memory mapping (which reads every column, including the ones your DTO drops).
 
 ## Requirements
@@ -148,12 +150,17 @@ See [diagnostics.md](diagnostics.md) for the full diagnostic catalogue.
 
 ## Collections and null
 
-In the expression property, collection members are projected **without a null check**:
-`Lines = source.Lines.Select(x => new LineDto { ... }).ToList()`. In SQL a collection navigation is
-never null (no rows project as an empty list), and EF can't translate `source.Lines == null` — it
-would evaluate it client-side, fetch every child column, and join the child table a second time.
-The imperative method keeps its null check. If you compile the expression and run it in memory
-(LINQ-to-objects) against an object whose collection is `null`, it throws — use the method there.
+In the expression property, collection members whose elements are projected are emitted **without a
+null check**: `Lines = source.Lines.Select(x => new LineDto { ... }).ToList()`. In SQL a collection
+navigation is never null (no rows project as an empty list), and EF can't translate
+`source.Lines == null` — it would evaluate it client-side, fetch every child column, and join the child
+table a second time. The imperative method keeps its null check. If you compile the expression and run
+it in memory (LINQ-to-objects) against an object whose collection is `null`, it throws — use the method
+there.
+
+Same-type collections that are only copied (`List<string> Tags` → `List<string> Tags`) keep the null
+check in the expression too (`source.Tags != null ? new List<string>(source.Tags) : null`), so a null
+collection comes back as `null` rather than throwing.
 
 ## Caveats
 

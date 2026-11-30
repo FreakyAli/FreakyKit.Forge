@@ -307,7 +307,8 @@ public sealed class ForgeAnalyzer : DiagnosticAnalyzer
                 continue;
             // Include all accessible converters, including private ones on the same class
 
-            var pairKey = (member.Parameters[0].Type.ToDisplayString(), member.ReturnType.ToDisplayString());
+            // Same key as converter lookup: `string` and `string?` are one type pair
+            var pairKey = (TypeIdentity(member.Parameters[0].Type), TypeIdentity(member.ReturnType));
             if (!convertersByTypePair.TryGetValue(pairKey, out var bucket))
             {
                 bucket = new List<IMethodSymbol>();
@@ -956,7 +957,7 @@ public sealed class ForgeAnalyzer : DiagnosticAnalyzer
             if (!sourceMembers.TryGetValue(key, out var srcMember))
             {
                 // Try flattening before reporting FKF100
-                if (allowFlattening && CanFlatten(sourceType, key, destMember.Type, out var sourceNavKey))
+                if (allowFlattening && CanFlatten(sourceType, key, destMember.Type, forgeClass.ContainingAssembly, out var sourceNavKey))
                 {
                     if (sourceNavKey != null)
                         matchedSourceKeys.Add(sourceNavKey);
@@ -1365,7 +1366,7 @@ public sealed class ForgeAnalyzer : DiagnosticAnalyzer
     // so private/protected/private-protected getters (and internal getters from other assemblies)
     // are all off-limits. Mirrors the generator's accessibility rules.
     private static bool IsGetterAccessible(IPropertySymbol prop, IAssemblySymbol? forgeAssembly)
-        => prop.GetMethod != null && IsMemberAccessibleFromStaticContext(prop.GetMethod, forgeAssembly);
+        => ForgeMatching.IsReadableFromForge(prop, forgeAssembly);
 
     private static bool IsNullableValueType(ITypeSymbol type) =>
         type.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T;
@@ -1448,35 +1449,9 @@ public sealed class ForgeAnalyzer : DiagnosticAnalyzer
     /// init-only setter in an update method.
     /// </summary>
     private static bool IsReadOnlyDestMember(INamedTypeSymbol destType, string keyLower, bool isUpdate = false, IAssemblySymbol? forgeAssembly = null)
-    {
-        foreach (var member in destType.GetMembers())
-        {
-            if (member.IsStatic) continue;
-            if (member.DeclaredAccessibility == Accessibility.Private) continue;
-
-            if (member is IPropertySymbol prop && !prop.IsIndexer)
-            {
-                var mapName = GetForgeMapName(prop);
-                var effectiveKey = (mapName ?? prop.Name).ToLowerInvariant();
-                if (effectiveKey == keyLower)
-                {
-                    if (prop.SetMethod == null) return true;
-                    if (!IsMemberAccessibleFromStaticContext(prop.SetMethod, forgeAssembly)) return true;
-                    // Init-only: read-only for update methods, writable for create methods (via object initializer)
-                    if (prop.SetMethod.IsInitOnly) return isUpdate;
-                    return false;
-                }
-            }
-            else if (member is IFieldSymbol field)
-            {
-                var mapName = GetForgeMapName(field);
-                var effectiveKey = (mapName ?? field.Name).ToLowerInvariant();
-                if (effectiveKey == keyLower)
-                    return field.IsReadOnly || field.IsConst;
-            }
-        }
-        return false;
-    }
+        => ForgeMatching.IsReadOnlyMember(destType, keyLower, forgeAssembly)
+           // Init-only: read-only for update methods, writable for create methods (via object initializer)
+           || (isUpdate && ForgeMatching.IsInitOnlyMember(destType, keyLower, forgeAssembly));
 
     /// <summary>
     /// Whether the generator will map this destination member via flattening — the same shared resolver
@@ -1484,10 +1459,15 @@ public sealed class ForgeAnalyzer : DiagnosticAnalyzer
     /// the generated code (deep paths, inherited properties, [ForgeIgnore], nullable annotations).
     /// An ambiguous or depth-exceeded member isn't mapped; the generator reports FKF530/FKF532 for it.
     /// </summary>
-    private static bool CanFlatten(INamedTypeSymbol sourceType, string destKeyLower, ITypeSymbol destMemberType, out string? sourceNavKey)
+    private static bool CanFlatten(INamedTypeSymbol sourceType, string destKeyLower, ITypeSymbol destMemberType,
+        IAssemblySymbol? forgeAssembly, out string? sourceNavKey)
     {
-        var r = ForgeMatching.ResolveFlattening(sourceType, destKeyLower, destMemberType, sourceParamName: "source");
-        sourceNavKey = r.Resolved ? r.FirstSegment?.ToLowerInvariant() : null;
+        var r = ForgeMatching.ResolveFlattening(sourceType, destKeyLower, destMemberType, sourceParamName: "source", forgeAssembly);
+        // The source member the path reads through, by its lookup key ([ForgeMap] name if renamed), so
+        // FKF101 doesn't report it as unused
+        sourceNavKey = r.Resolved && r.FirstSegmentProperty != null
+            ? (GetForgeMapName(r.FirstSegmentProperty) ?? r.FirstSegmentProperty.Name).ToLowerInvariant()
+            : null;
         return r.Resolved;
     }
 
@@ -1614,21 +1594,7 @@ public sealed class ForgeAnalyzer : DiagnosticAnalyzer
     private static string TypeIdentity(ITypeSymbol type) => ForgeMatching.TypeIdentity(type);
 
     private static bool IsMemberAccessibleFromStaticContext(ISymbol member, IAssemblySymbol? forgeAssembly)
-    {
-        switch (member.DeclaredAccessibility)
-        {
-            case Accessibility.Public:
-                return true;
-            case Accessibility.Internal:
-            case Accessibility.ProtectedOrInternal:
-                return forgeAssembly == null || SymbolEqualityComparer.Default.Equals(member.ContainingAssembly, forgeAssembly);
-            case Accessibility.Private:
-            case Accessibility.Protected:
-            case Accessibility.ProtectedAndInternal:
-            default:
-                return false;
-        }
-    }
+        => ForgeMatching.IsAccessibleFromForge(member, forgeAssembly);
 
     private static bool IsForgeAttribute(AttributeData a, string fqn)
         => a.AttributeClass?.ToDisplayString() == fqn;
@@ -1656,14 +1622,7 @@ public sealed class ForgeAnalyzer : DiagnosticAnalyzer
 
     private static bool ShouldIgnoreMember(ISymbol member, bool isSourceSide) => ForgeMatching.IsIgnored(member, isSourceSide);
 
-    private static string? GetForgeMapName(ISymbol member)
-    {
-        var attr = member.GetAttributes()
-            .FirstOrDefault(a => IsForgeAttribute(a, "FreakyKit.Forge.ForgeMapAttribute"));
-        if (attr != null && attr.ConstructorArguments.Length == 1 && attr.ConstructorArguments[0].Value is string name)
-            return name;
-        return null;
-    }
+    private static string? GetForgeMapName(ISymbol member) => ForgeMatching.GetForgeMapName(member);
 
     private static ForgeMode GetForgeMode(AttributeData attr)
     {

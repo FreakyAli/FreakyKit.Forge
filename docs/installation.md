@@ -2,17 +2,18 @@
 
 ## The short version
 
-Add one package and you're done:
+Add the generator and the analyzer:
 
 ```xml
 <ItemGroup>
     <PackageReference Include="FreakyKit.Forge.Generator" Version="1.5.0" />
+    <PackageReference Include="FreakyKit.Forge.Analyzers" Version="1.5.0" />
 </ItemGroup>
 ```
 
-`Generator` writes your mapping method bodies at compile time. It depends on `FreakyKit.Forge.Analyzers` (104 build-time diagnostics plus code fixes) and `FreakyKit.Forge` (core attributes), so NuGet brings both in — you never add them separately. Listing `FreakyKit.Forge.Analyzers` explicitly as well is harmless; the analyzer is loaded once.
+`Generator` writes your mapping method bodies at compile time and depends on `FreakyKit.Forge` (core attributes). `Analyzers` adds build-time checks and code fixes. Between them they report 105 diagnostics: the generator reports the ones about code it generates or skips, the analyzer the rest.
 
-> **1.5.0 and earlier:** the Generator package does not depend on the analyzer yet. Add `<PackageReference Include="FreakyKit.Forge.Analyzers" Version="1.5.0" />` too, or diagnostics that only the analyzer reports (FKF002, FKF010, FKF100, FKF107, FKF300, …) won't appear.
+> **After 1.5.0:** `Generator` depends on `FreakyKit.Forge.Analyzers`, so NuGet brings it in and the `Generator` line is all you need. Listing `Analyzers` as well stays harmless; the analyzer is loaded once. On 1.5.0 and earlier, keep both lines, or diagnostics that only the analyzer reports (FKF002, FKF010, FKF100, FKF107, FKF300, …) won't appear.
 
 ---
 
@@ -21,7 +22,7 @@ Add one package and you're done:
 | Package | When to install |
 |---------|----------------|
 | `FreakyKit.Forge.Generator` | Always — this is what generates the code |
-| `FreakyKit.Forge.Analyzers` | Not needed — comes with Generator (add it yourself on 1.5.0 and earlier) |
+| `FreakyKit.Forge.Analyzers` | On 1.5.0 and earlier, always. After 1.5.0 it comes with Generator |
 | `FreakyKit.Forge` | Never directly — it comes for free via Generator |
 | `FreakyKit.Forge.Conventions` | Only if you want naming convention helpers (see below) |
 | `FreakyKit.Forge.Diagnostics` | Only if you're building your own Roslyn analyzers or tools on top of Forge |
@@ -61,7 +62,7 @@ dotnet new install FreakyKit.Forge.Templates
 dotnet new forge-mapper -n Person --source Person --destination PersonDto
 ```
 
-Creates `PersonForges.cs` — a `[Forge]` class with `ToPersonDto(Person source)` in your project's root namespace. Options:
+Creates `PersonForges.cs` — a `[Forge]` class with `ToPersonDto(Person source)` in your project's root namespace. `--source` and `--destination` may be namespace-qualified (`--destination Contracts.PersonDto`): the type is written as given and method names use the last segment (`ToPersonDto`). Options:
 
 | Option | Adds |
 |---|---|
@@ -92,7 +93,7 @@ This package has no dependency on `Generator` or `Analyzers` — it's a standalo
 
 ## Advanced: custom Roslyn tooling
 
-Install `FreakyKit.Forge.Diagnostics` directly only if you're writing your own Roslyn analyzer or source generator that needs to reference Forge's diagnostic IDs (FKF001–FKF702):
+Install `FreakyKit.Forge.Diagnostics` directly only if you're writing your own Roslyn analyzer or source generator that needs to reference Forge's diagnostic IDs (FKF001–FKF808):
 
 ```xml
 <PackageReference Include="FreakyKit.Forge.Diagnostics" Version="1.5.0" />

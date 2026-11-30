@@ -1,6 +1,6 @@
 # Diagnostics Reference
 
-Forge emits 104 diagnostics across 9 categories. Error-severity diagnostics block source generation entirely for the affected forge class — no partial output is emitted.
+Forge emits 105 diagnostics across 9 categories. Error-severity diagnostics block source generation entirely for the affected forge class — no partial output is emitted.
 
 **Quick terminology:** In diagnostic messages, **source** = the type you map FROM (the method parameter), **destination** = the type you map TO (the return type). A "source member" is a property on the input type; a "destination member" is a property on the output type.
 
@@ -429,7 +429,7 @@ public static partial Dest ToDest(Source source);
 | **Category** | FreakyKit.Forge.MemberMatching |
 | **Message** | Destination member '{0}.{1}' matches a source member but is read-only to the generated code and cannot be assigned. Add a public or internal setter, or exclude it with [ForgeIgnore]. |
 
-Emitted when a destination member matches a source member by name but the generated code cannot write it: a get-only property, a readonly field, a setter that isn't accessible from the forge class (`private set`, `protected set`, or `internal set` from another assembly), or an init-only property in an update method. Either make the setter public or internal, supply the value through a constructor parameter, or exclude the member with `[ForgeIgnore]` to suppress this diagnostic.
+Emitted when a destination member matches a source member by name but the generated code cannot write it: a get-only property, a readonly field, a setter that isn't accessible from the forge class (`private set`, `protected set`, or `internal set` from another assembly that doesn't grant `[InternalsVisibleTo]`), or an init-only property in an update method. Members inherited from a base class count too; when a derived class re-declares the member with `new`, the derived declaration decides. Either make the setter public or internal, supply the value through a constructor parameter, or exclude the member with `[ForgeIgnore]` to suppress this diagnostic.
 
 ```csharp
 public class PersonDto { public string Name { get; private set; } }  // FKF107 — setter is private
@@ -443,7 +443,7 @@ public class PersonDto { public string Name { get; private set; } }  // FKF107 �
 | **Category** | FreakyKit.Forge.MemberMatching |
 | **Message** | Source member '{0}.{1}' has no getter accessible to the generated code and cannot be read. It will not be mapped. |
 
-Emitted when a source property has no getter, or its getter isn't accessible from the forge class (`private get`, `protected get`, or `internal get` from another assembly). Since the generator reads from the source, such a member cannot participate in mapping and is excluded from member discovery.
+Emitted when a source property has no getter, or its getter isn't accessible from the forge class (`private get`, `protected get`, or `internal get` from another assembly that doesn't grant `[InternalsVisibleTo]`). Since the generator reads from the source, such a member cannot participate in mapping and is excluded from member discovery.
 
 ### FKF109 — Member both ignored and explicitly mapped
 
@@ -544,7 +544,7 @@ public string Name { get; set; }
 | **Category** | FreakyKit.Forge.MemberMatching |
 | **Message** | Member '{0}' on '{1}' is {2} and cannot be accessed by the generated code, so it is not mapped |
 
-The generated mapping code lives in your static forge class, so it can only use public members and `internal` members from the same assembly. A private, protected, or private protected member — or an `internal` member from another assembly — is skipped. FKF113 is emitted only when the other side has a member with the same name, so unrelated private members stay quiet. A destination member set through a constructor parameter is not reported.
+The generated mapping code lives in your static forge class, so it can only use public members and `internal` members from the same assembly or from an assembly that grants it `[InternalsVisibleTo]`. A private, protected, or private protected member — or an `internal` member from another assembly without `[InternalsVisibleTo]` — is skipped. FKF113 is emitted only when the other side has a member with the same name, so unrelated private members stay quiet. A destination member set through a constructor parameter is not reported.
 
 The analyzer also reports the unmatched counterpart (FKF100/FKF101, or FKF110/FKF111 in strict mode); FKF113 explains why the match was skipped. An accessible member with an inaccessible accessor is reported separately — FKF108 for a getter, FKF107 for a setter.
 
@@ -1617,6 +1617,8 @@ public class Draft { [ForgeMap("Other")] public string Name { get; set; } = ""; 
 - the type isn't the source or destination of any forge method, or
 - `Side = Source` on a type that is only ever a destination, or `Side = Destination` on a type that is only ever a source.
 
+A type reached through a flattening path counts as a source: with `AllowFlattening = true`, every type reachable by property navigation from the method's source type (up to the 10-level limit) is read by the generated code, so `[ForgeIgnore]` on `Address.City` is not reported when it stops `Address.City` from being flattened into `AddressCity`.
+
 ```csharp
 // Works — no FKF528: Secret is never read from Person
 public class Person { [ForgeIgnore] public string Secret { get; set; } = ""; }
@@ -1634,12 +1636,26 @@ public class Person { [ForgeIgnore(Side = ForgeIgnoreSide.Destination)] public s
 | FKF700 | Error | Dictionary key type is not `string` — only `Dictionary<string, T>` is supported |
 | FKF701 | Error | Unsupported dictionary value type (complex types, collections) |
 | FKF702 | Error | `MissingKeyPolicy.ReturnNull` used on non-nullable destination type |
+| FKF703 | Warning | Dictionary-to-object destination member can't be set after construction (get-only or init-only) |
 
 **FKF700** fires when a forge method has a dictionary parameter or return type with a non-string key type. Only `Dictionary<string, T>` variants are supported.
 
 **FKF701** fires when the dictionary value type is a complex type that cannot be cast or parsed from the dictionary value.
 
 **FKF702** fires when `MissingKeyPolicy.ReturnNull` is used but the destination property type is non-nullable. Use `MissingKeyPolicy.UseDefault` or `MissingKeyPolicy.Skip` instead.
+
+**FKF703** fires when a dictionary-to-object method's destination has a member it can't assign. The generated method creates the object with `new T()` and then assigns each value it finds, so get-only and `init` properties (and readonly fields) can't be filled that way. The member is skipped and keeps its initial value. Give it a `set` accessor if it should come from the dictionary.
+
+```csharp
+public class Settings
+{
+    public string Theme { get; init; } = "light";   // FKF703 — stays "light"
+    public int Retries { get; set; }                 // filled from dict["Retries"]
+}
+
+[ForgeDictionary]
+public static partial Settings FromDict(Dictionary<string, object> dict);
+```
 
 ---
 
@@ -1677,7 +1693,7 @@ See [attributes.md](attributes.md) for `[ForgeIncludes]` usage.
 | FKF805 | Error | `GenerateExpression = true` is not supported on polymorphic dispatch methods |
 | FKF806 | Error | Duplicate derived source type `{0}` in `[ForgePolymorphic]` attributes |
 | FKF807 | Error | `[ForgePolymorphic]` used on a method in a class without `[Forge]` |
-| FKF808 | Error | Invalid `[ForgePolymorphic]` arguments — derived type is not a class/record/interface, or the method name is `null` |
+| FKF808 | Error | Invalid `[ForgePolymorphic]` arguments — the derived type is not a named type (an array, pointer, type parameter, or `null`), or the method name is `null` |
 
 Polymorphic dispatch methods generate a switch expression that dispatches to other forge methods based on the runtime type of the source parameter. The method itself performs no property mapping — it is pure dispatch. The default arm always throws `InvalidOperationException`.
 

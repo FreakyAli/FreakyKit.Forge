@@ -36,7 +36,7 @@ public sealed class MemberDiscoveryTests : AnalyzerTestBase
 
     [Fact]
     public void FKF400_NoFieldsOnSource_NoWarning() =>
-        AssertNotContainsDiagnostic("""
+        AssertToolchainNotContainsDiagnostic("""
             using FreakyKit.Forge;
             namespace TestNs
             {
@@ -75,7 +75,7 @@ public sealed class MemberDiscoveryTests : AnalyzerTestBase
 
     [Fact]
     public void FKF401_ShouldIncludeFieldsFalse_NoInfo() =>
-        AssertNotContainsDiagnostic("""
+        AssertToolchainNotContainsDiagnostic("""
             using FreakyKit.Forge;
             namespace TestNs
             {

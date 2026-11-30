@@ -134,16 +134,14 @@ public sealed class PolymorphicIntegrationTests : IntegrationTestBase
 
         var result = RunFull(source);
 
-        var generatorErrors = result.GeneratorDiagnostics
-            .Where(d => d.Severity == DiagnosticSeverity.Error && d.Id == "FKF800")
-            .ToList();
-        var analyzerErrors = result.AnalyzerDiagnostics
-            .Where(d => d.Severity == DiagnosticSeverity.Error && d.Id == "FKF800")
-            .ToList();
+        // Filter by ID only, so a duplicate report at any severity is caught.
+        var generatorReports = result.GeneratorDiagnostics.Where(d => d.Id == "FKF800").ToList();
+        var analyzerReports = result.AnalyzerDiagnostics.Where(d => d.Id == "FKF800").ToList();
 
         // FKF800 is generator-owned: reported exactly once, never also by the analyzer
         // (which would show the user the same error twice).
-        Assert.Single(generatorErrors);
-        Assert.Empty(analyzerErrors);
+        var report = Assert.Single(generatorReports);
+        Assert.Empty(analyzerReports);
+        Assert.Equal(DiagnosticSeverity.Error, report.Severity);
     }
 }

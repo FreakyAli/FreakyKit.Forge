@@ -1,10 +1,11 @@
+using System.Linq;
 using System.Collections.Generic;
 using Xunit;
 
 namespace FreakyKit.Forge.Generator.Tests;
 
 /// <summary>
-/// Tests for dictionary mapping diagnostics (FKF701, FKF702).
+/// Tests for dictionary mapping diagnostics (FKF701, FKF702, FKF703).
 /// </summary>
 public sealed class DictionaryDiagnosticsTests : GeneratorTestBase
 {
@@ -155,5 +156,69 @@ public sealed class DictionaryDiagnosticsTests : GeneratorTestBase
         AssertNoErrors(result);
         // No FKF701 - all members are supported types
         Assert.DoesNotContain(result.Diagnostics, d => d.Id == "FKF701");
+    }
+
+    [Theory]
+    [InlineData("public string Name { get; init; } = \"\";", "init-only")]
+    [InlineData("public string Name { get; } = \"\";", "read-only")]
+    public void FKF703_MemberThatCantBeSetAfterConstruction_WarnsAndIsSkipped(string member, string kind)
+    {
+        var source = $$"""
+            using System.Collections.Generic;
+            using FreakyKit.Forge;
+
+            namespace TestNs
+            {
+                public class Data
+                {
+                    {{member}}
+                    public int Count { get; set; }
+                }
+
+                [Forge]
+                public static partial class Forges
+                {
+                    [ForgeDictionary(MissingKey = MissingKeyPolicy.UseDefault)]
+                    public static partial Data FromDict(Dictionary<string, object> dict);
+                }
+            }
+            """;
+
+        var result = RunGenerator(source);
+        var fkf703 = Assert.Single(result.Diagnostics, d => d.Id == "FKF703");
+        Assert.Equal(Microsoft.CodeAnalysis.DiagnosticSeverity.Warning, fkf703.Severity);
+        Assert.Contains("'Name'", fkf703.GetMessage());
+        Assert.Contains(kind, fkf703.GetMessage());
+        var generated = string.Join("\n", result.RunResult.GeneratedTrees.Select(t => t.ToString()));
+        Assert.DoesNotContain("__result.Name", generated);
+        Assert.Contains("__result.Count", generated);
+    }
+
+    [Fact]
+    public void FKF703_NotReported_ForSettableMembers()
+    {
+        const string source = """
+            using System.Collections.Generic;
+            using FreakyKit.Forge;
+
+            namespace TestNs
+            {
+                public class Data
+                {
+                    public string Name { get; set; } = "";
+                    public int Count { get; set; }
+                }
+
+                [Forge]
+                public static partial class Forges
+                {
+                    [ForgeDictionary(MissingKey = MissingKeyPolicy.UseDefault)]
+                    public static partial Data FromDict(Dictionary<string, object> dict);
+                }
+            }
+            """;
+
+        var result = RunGenerator(source);
+        Assert.DoesNotContain(result.Diagnostics, d => d.Id == "FKF703");
     }
 }

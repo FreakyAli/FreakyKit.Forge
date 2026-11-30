@@ -224,7 +224,7 @@ public sealed class PolymorphicAnalyzerTests : AnalyzerTestBase
         // the method has 1 param, it matches. The actual parameter type
         // compatibility is enforced at the C# compilation level.
         // This test verifies the method IS found (no FKF800).
-        AssertNotContainsDiagnostic(source, "FKF800");
+        AssertToolchainNotContainsDiagnostic(source, "FKF800");
     }
 
     [Fact]
@@ -256,12 +256,12 @@ public sealed class PolymorphicAnalyzerTests : AnalyzerTestBase
             }
             """;
 
-        AssertNotContainsDiagnostic(source, "FKF800");
-        AssertNotContainsDiagnostic(source, "FKF801");
-        AssertNotContainsDiagnostic(source, "FKF802");
-        AssertNotContainsDiagnostic(source, "FKF803");
-        AssertNotContainsDiagnostic(source, "FKF804");
-        AssertNotContainsDiagnostic(source, "FKF805");
-        AssertNotContainsDiagnostic(source, "FKF806");
+        AssertToolchainNotContainsDiagnostic(source, "FKF800");
+        AssertToolchainNotContainsDiagnostic(source, "FKF801");
+        AssertToolchainNotContainsDiagnostic(source, "FKF802");
+        AssertToolchainNotContainsDiagnostic(source, "FKF803");
+        AssertToolchainNotContainsDiagnostic(source, "FKF804");
+        AssertToolchainNotContainsDiagnostic(source, "FKF805");
+        AssertToolchainNotContainsDiagnostic(source, "FKF806");
     }
 }

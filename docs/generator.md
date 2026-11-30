@@ -17,13 +17,13 @@ The generator and the analyzer never report the same diagnostic. The generator o
 
 ### Shared matching rules
 
-Flattening resolution, type identity for matching, and the `[ForgeIgnore]` side check live in `src/Shared/ForgeMatching.cs`, compiled into both the generator and the analyzer (linked source). Change matching behavior there, not in a private copy, so the analyzer's diagnostics keep agreeing with the generated code.
+Flattening resolution, type identity for matching, the `[ForgeIgnore]` side check, `[ForgeMap]` names, member accessibility from the forge assembly (including `[InternalsVisibleTo]`), and read-only/init-only detection of destination members (searching base types, most-derived declaration first) live in `src/Shared/ForgeMatching.cs`, compiled into both the generator and the analyzer (linked source). Change matching behavior there, not in a private copy, so the analyzer's diagnostics keep agreeing with the generated code.
 
 ### Usings in generated code
 
-The generated file refers to types by their short names (`new PersonDto()`), so it needs the same namespaces in scope as your code. It carries over the `using` directives from the file(s) declaring the forge class — file-level ones at the top, namespace-level ones inside the generated namespace block — and adds a `using` for the namespace of every type the generated code names (forge method parameter/return types, their type arguments, and their members' types). Entities, DTOs, and mappers can live in different namespaces without extra setup.
+The generated file refers to types by their short names (`new PersonDto()`), so it needs the same namespaces in scope as your code. It carries over the `using` directives from the file(s) declaring the forge class — file-level ones at the top, namespace-level ones inside the generated namespace block — except `using` aliases, which are file-local (two files of the same partial class may define the same alias differently) and never needed, because generated code names types through their symbols. It also adds a `using` for the namespace of every type the generated code names (forge method parameter/return types, their type arguments, and their members' types). Entities, DTOs, and mappers can live in different namespaces without extra setup.
 
-Short names stay short whenever they're unambiguous. A type is written with its `global::` name instead when its short name would be ambiguous in the generated file — another referenced type shares it (`Shop.Data.Order` and `Shop.Contracts.Order`), another accessible type with that name lives in a namespace the file imports, or a copied `using` alias claims it — and always when it's a nested type (`Models.PersonDto`). Generated code that doesn't hit any of these is unchanged.
+Short names stay short whenever they're unambiguous. A type is written with its `global::` name instead when its short name would be ambiguous in the generated file — another referenced type shares it (`Shop.Data.Order` and `Shop.Contracts.Order`), or another accessible type with that name lives in a namespace the file imports — and always when it's a nested type (`Models.PersonDto`). Generated code that doesn't hit any of these is unchanged.
 
 ### Incremental caching
 

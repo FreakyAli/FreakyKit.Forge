@@ -30,7 +30,7 @@ public sealed class TypeSafetyAndNestedTests : AnalyzerTestBase
 
     [Fact]
     public void FKF200_CompatibleTypes_NoError() =>
-        AssertNotContainsDiagnostic("""
+        AssertToolchainNotContainsDiagnostic("""
             using FreakyKit.Forge;
             namespace TestNs
             {
@@ -66,7 +66,7 @@ public sealed class TypeSafetyAndNestedTests : AnalyzerTestBase
             }
             """;
         AssertContainsDiagnostic(source, "FKF300");
-        AssertNotContainsDiagnostic(source, "FKF200");
+        AssertToolchainNotContainsDiagnostic(source, "FKF200");
     }
 
     [Fact]

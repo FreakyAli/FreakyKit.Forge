@@ -28,7 +28,7 @@ public sealed class InvalidConverterTests : AnalyzerTestBase
             """;
 
         AssertNotContainsDiagnostic(source, "FKF221");
-        AssertNotContainsDiagnostic(source, "FKF200");
+        AssertToolchainNotContainsDiagnostic(source, "FKF200");
     }
 
     [Fact]

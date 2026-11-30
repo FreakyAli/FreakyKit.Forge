@@ -55,7 +55,7 @@ public abstract class AnalyzerTestBase
         var diagnostics = compilationWithAnalyzers.GetAnalyzerDiagnosticsAsync(CancellationToken.None).Result;
 
         // Every analyzer test doubles as a single-ownership check against the generator.
-        AssertNoOverlapWithGenerator(compilation, diagnostics);
+        AssertNoOverlap(diagnostics, RunGenerator(compilation));
         return diagnostics;
     }
 
@@ -67,10 +67,10 @@ public abstract class AnalyzerTestBase
         return generatorDiagnostics;
     }
 
-    private static void AssertNoOverlapWithGenerator(Compilation compilation, IEnumerable<Diagnostic> analyzerDiagnostics)
+    private static void AssertNoOverlap(IEnumerable<Diagnostic> analyzerDiagnostics, IEnumerable<Diagnostic> generatorDiagnostics)
     {
         var overlap = analyzerDiagnostics.Where(d => d.Id.StartsWith("FKF")).Select(d => d.Id)
-            .Intersect(RunGenerator(compilation).Where(d => d.Id.StartsWith("FKF")).Select(d => d.Id))
+            .Intersect(generatorDiagnostics.Where(d => d.Id.StartsWith("FKF")).Select(d => d.Id))
             .ToList();
         Assert.True(overlap.Count == 0,
             $"Diagnostic(s) reported by both the analyzer and the generator (users would see them twice): {string.Join(", ", overlap)}");
@@ -93,14 +93,29 @@ public abstract class AnalyzerTestBase
         Assert.Equal(sorted, actualIds);
     }
 
-    protected static void AssertContainsDiagnostic(string source, string id) =>
-        Assert.Contains(GetAnalyzerDiagnostics(source), d => d.Id == id);
+    /// <summary>
+    /// The analyzer-only helpers can't see generator-owned IDs (the analyzer never reports them), so an
+    /// assertion about one would always pass or always fail. Use the <c>AssertToolchain*</c> helpers.
+    /// </summary>
+    private static void RequireAnalyzerOwned(string id) =>
+        Assert.False(ForgeAnalyzer.GeneratorOwnedIds.Contains(id),
+            $"{id} is generator-owned; the analyzer never reports it. Use the AssertToolchain* helpers.");
 
-    protected static void AssertNotContainsDiagnostic(string source, string id) =>
+    protected static void AssertContainsDiagnostic(string source, string id)
+    {
+        RequireAnalyzerOwned(id);
+        Assert.Contains(GetAnalyzerDiagnostics(source), d => d.Id == id);
+    }
+
+    protected static void AssertNotContainsDiagnostic(string source, string id)
+    {
+        RequireAnalyzerOwned(id);
         Assert.DoesNotContain(GetAnalyzerDiagnostics(source), d => d.Id == id);
+    }
 
     protected static void AssertDiagnosticSeverity(string source, string id, DiagnosticSeverity expected)
     {
+        RequireAnalyzerOwned(id);
         var diag = GetAnalyzerDiagnostics(source).FirstOrDefault(d => d.Id == id);
         Assert.NotNull(diag);
         Assert.Equal(expected, diag!.Severity);
@@ -127,8 +142,8 @@ public abstract class AnalyzerTestBase
             .Where(d => d.Id.StartsWith("FKF"))
             .ToList();
 
-        AssertNoOverlapWithGenerator(compilation, analyzerDiagnostics);
-        var generatorFkf = RunGenerator(compilation).Where(d => d.Id.StartsWith("FKF"));
+        var generatorFkf = RunGenerator(compilation).Where(d => d.Id.StartsWith("FKF")).ToList();
+        AssertNoOverlap(analyzerDiagnostics, generatorFkf);
         return analyzerDiagnostics.Concat(generatorFkf).ToImmutableArray();
     }
 

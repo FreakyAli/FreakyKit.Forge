@@ -97,6 +97,7 @@ FKF544 | FreakyKit.Forge.MemberMatching | Warning | Flattening path type mismatc
 FKF700 | FreakyKit.Forge.TypeSafety | Error | Dictionary key type is not string
 FKF701 | FreakyKit.Forge.TypeSafety | Error | Unsupported dictionary value type
 FKF702 | FreakyKit.Forge.TypeSafety | Error | MissingKeyPolicy.ReturnNull on non-nullable type
+FKF703 | FreakyKit.Forge.TypeSafety | Warning | Dictionary destination member can't be set
 FKF800 | FreakyKit.Forge.Polymorphic | Error | Polymorphic mapping method not found
 FKF801 | FreakyKit.Forge.Polymorphic | Error | Polymorphic mapping return type mismatch
 FKF802 | FreakyKit.Forge.Polymorphic | Error | Polymorphic mapping source type mismatch

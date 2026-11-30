@@ -79,15 +79,14 @@ public sealed class DictionaryAnalyzerTests : AnalyzerTestBase
                 }
             }
             """;
-        AssertNotContainsDiagnostic(source, "FKF200");
+        AssertToolchainNotContainsDiagnostic(source, "FKF200");
     }
 
     [Fact]
-    public void FKF200_DictMember_DifferentValueTypes_NoNestedForging_NoAnalyzerError()
+    public void FKF200_DictMember_DifferentValueTypes_NoNestedForging_GeneratorReportsFKF200()
     {
-        // Even without AllowNestedForging, the analyzer treats dict-to-dict as
-        // "handled by generator" and does not emit FKF200. The generator itself
-        // emits a diagnostic if the member can't be resolved at code-gen time.
+        // Without AllowNestedForging the Order → OrderDto values can't be converted. The analyzer leaves
+        // dict-to-dict members to the generator, which reports FKF200 (once — the analyzer doesn't).
         const string source = """
             using FreakyKit.Forge;
             using System.Collections.Generic;
@@ -105,7 +104,7 @@ public sealed class DictionaryAnalyzerTests : AnalyzerTestBase
                 }
             }
             """;
-        AssertNotContainsDiagnostic(source, "FKF200");
+        AssertToolchainContainsDiagnostic(source, "FKF200");
     }
 
     [Fact]
@@ -130,7 +129,7 @@ public sealed class DictionaryAnalyzerTests : AnalyzerTestBase
                 }
             }
             """;
-        AssertNotContainsDiagnostic(source, "FKF200");
+        AssertToolchainNotContainsDiagnostic(source, "FKF200");
     }
 
     [Fact]
@@ -155,7 +154,7 @@ public sealed class DictionaryAnalyzerTests : AnalyzerTestBase
                 }
             }
             """;
-        AssertNotContainsDiagnostic(source, "FKF200");
+        AssertToolchainNotContainsDiagnostic(source, "FKF200");
     }
 
     // ─── FKF043: AllowFlattening on a dictionary projection method ────────────

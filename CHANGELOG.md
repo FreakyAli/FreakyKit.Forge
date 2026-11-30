@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `[ForgePolymorphic]` attribute for derived type dispatch via switch expressions
 - FKF800–FKF807 diagnostics for polymorphic mapping validation
 - Diagnostics for cases the generator previously skipped silently: FKF021 (`[ForgeMethod]` on an invalid method shape), FKF204 (unsupported source/destination type, e.g. array ↔ object), FKF543 (included profile method has errors, so nothing is inherited), FKF544 (flattening name match with a type mismatch), FKF808 (invalid `[ForgePolymorphic]` arguments), FKF113 (private/protected member with a same-named counterpart is not accessible to generated code), FKF514 (`GenerateExpression = true` but no expression property generated — collection/dictionary methods, or every member excluded)
+- FKF703 (Warning): a dictionary-to-object destination member is get-only or `init`-only. The method assigns after `new T()`, so the member is skipped and keeps its initial value; previously the generated code didn't compile (CS0200/CS8852)
 - FKF506 now reports members dropped while inlining nested forge methods into an expression property, with the full member path (e.g. `Address.Zip`) and a specific reason; previously these were dropped silently. FKF506/FKF508/FKF509 from expression inlining now carry the forge method's source location
 - Code fix providers: FKF109 (remove conflicting `[ForgeMap]`), FKF112 (remove self-referencing `[ForgeMap]`), FKF524/FKF525/FKF526/FKF538 (add missing `[Forge]` to class)
 - Migration guides: [AutoMapper](docs/migrate-from-automapper.md), [Mapperly](docs/migrate-from-mapperly.md), [Mapster](docs/migrate-from-mapster.md), [Facet](docs/migrate-from-facet.md)
@@ -40,6 +41,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Forge classes nested inside another class can now be referenced from `[ForgeUses]` and `[ForgeIncludes]`. Previously they were reported as not found (FKF520/FKF533) because their display name was looked up as a metadata name
 - `[ForgeConverter]` methods discovered through `[ForgeUses]` are now called with their fully qualified class name; previously the generated call was unqualified and failed to compile (`CS0103`)
 - `IsInitOnlyMember` now walks the inheritance chain — previously, init-only properties inherited from a base type were not detected, causing invalid generated code (`CS8852`)
+- A get-only destination property declared on a base class is no longer assigned (CS0200). Read-only and init-only detection searches base types and uses the most-derived declaration, so a derived `new` property with a setter is still mapped
+- Two files of the same partial forge class can define the same `using` alias differently. Aliases were copied into the generated file, where the duplicate failed with CS1537; they're no longer copied (generated code never refers to them)
+- `internal` members of an assembly that grants the forge assembly `[InternalsVisibleTo]` are mapped. They were treated as inaccessible and skipped
 
 **Flattening**
 
@@ -52,6 +56,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Flattening collects every complete candidate path before deciding. FKF530 (ambiguous flattening, an error) used to fire whenever two property names were prefixes of the destination name, even when only one path actually resolved — blocking valid mappings. It now fires only when more than one complete, type-matching path resolves, and names the selected path. Depth overflow alongside a resolving path reports FKF532
 - Flattening skips source properties marked `[ForgeIgnore]` (Both or Source side), which is the documented way to resolve FKF530. Previously it had no effect on flattening
 - FKF530 message no longer says the longest prefix "was selected"; the documented fixes for FKF530 (dotted `[ForgeMap]`, source `[ForgeIgnore]`) didn't work and were replaced with ones that do
+- Flattening a value-type leaf through two or more nullable references (`int ABCount` from `A?.B?.Count`) with `GenerateExpression = true` no longer fails to compile: each hop gets its own null guard
+- Flattening no longer reads through a property whose getter the forge class can't call (`public Address Address { protected get; set; }`); the generated `source.Address?.City` didn't compile. The member is reported as unmapped (FKF100)
+- A one-segment "flattening path" is no longer accepted. It let a destination member be filled from a source member that direct matching had excluded — e.g. dest `Name` from source `Name` renamed with `[ForgeMap("Title")]`
+- With a `[ForgeMap]`-renamed source property as the first segment of a flattening path, the analyzer no longer reports that property as unused (FKF101)
 
 **Nullable reference types**
 
@@ -62,6 +70,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Expression projections no longer wrap collection members in a null check. EF couldn't translate it, so it fetched every child column client-side and joined the child table twice (N² rows). The imperative method keeps its null check; compiled and run in memory against a null collection, the expression now throws — use the method there
 - Expression projections: a guarded nested-object member (`IgnoreIfNull`, `IgnoreIfDefault`, `Condition`) inside an inlined nested forge method was inlined unconditionally, diverging from the imperative method. It is now excluded with FKF506, matching top-level behavior
+- A nested member whose nested mapper has nothing expressible (e.g. only a `[ForgeConverter]` member) is excluded with FKF506 instead of being projected as an empty `new T()`; if that leaves the projection empty, FKF514 is reported
+- FKF506 for a nested-forge member with `IgnoreIfNull` is reported once instead of twice
 
 **Analyzer and diagnostics**
 
@@ -72,10 +82,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The analyzer reported a false FKF200 error for enum → string members, which the generator maps (FKF230). With FKF200 owned by the generator, the false error is gone
 - FKF041 (update destination has no settable members) is now reported when every destination member is init-only; previously the generator produced an update method that assigned nothing
 - Analyzer now applies the generator's accessibility rules to accessors: a destination with `private set`/`protected set` (or `internal set` from another assembly) is reported as read-only (FKF107) instead of being treated as mapped, and counts as non-settable for FKF041. Internal getters from another assembly now trigger FKF108. FKF107/FKF108 messages updated to say "accessible to the generated code"
+- FKF107 is reported for read-only destination members inherited from a base class (`private set` or get-only on the base); they were skipped without a diagnostic
+- FKF222 (duplicate converter) treats `string` and `string?` as the same type pair, like converter lookup does
+- FKF528 is no longer reported for a `[ForgeIgnore]` on a type reached only through a flattening path (e.g. `Address.City`), where it does block the path. Removing it to clear the warning would have re-enabled the mapping
+- FKF808 docs and message describe the actual check (the derived type isn't a named type, e.g. an array or type parameter); interfaces and structs are valid. The FKF530 description no longer suggests an after-hook alone, which doesn't resolve the ambiguity
 
 **Docs**
 
 - Hook examples in `docs/patterns.md` and the migration guides showed bodied hooks without a declaration, which doesn't compile (CS0759). They now declare, then implement
+- README and installation guide: the 1.5.0 install example now lists both `Generator` and `Analyzers`; the single-package install applies after 1.5.0
+- `docs/projections.md`: the "no null check" note applies to projected collections; copied same-type collections keep it. The `/sql` description matches what the sample shows
+
+**Template and sample**
+
+- `dotnet new forge-mapper --destination Contracts.PersonDto` generated `ToContracts.PersonDto(...)`, which doesn't compile. Types keep the qualified name; method names use the last segment (`ToPersonDto`)
+- EF Core sample: each request's `DbContext` opens its own connection to a shared-cache in-memory database instead of all requests sharing one `SqliteConnection`, which Microsoft.Data.Sqlite doesn't support concurrently
+
+**Tests**
+
+- Runtime scenarios fail when the analyzer or generator throws (AD0001, CS8784/CS8785); those were warnings and passed unnoticed
+- About 40 analyzer-test assertions about generator-owned diagnostics used analyzer-only helpers and could never fail. They now check generator output, and the analyzer-only helpers reject generator-owned IDs
 
 ## [1.5.0] - 2026-07-30
 

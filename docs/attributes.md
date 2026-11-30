@@ -398,6 +398,8 @@ When true, the generator attempts to flatten nested source properties into flat 
 
 Flattening supports **arbitrary nesting depth** (limited to 10 levels for performance): traverse as many nested levels as needed. The generator uses **properties only** on intermediate types — fields are not considered for traversal, even when `ShouldIncludeFields = true`.
 
+A flattening path has at least two segments, and every property on it needs a getter the forge class can call. A destination member that matches one source property directly by name is a direct mapping, not flattening — so a source member renamed with `[ForgeMap]`, or one whose getter is inaccessible, is never picked up by flattening under its own name. A path through a property with a `protected` or `private` getter isn't used; the destination member is reported as unmapped (FKF100) instead.
+
 Null-safety is automatic: the generator inserts `?.` null-conditional operators after each reference-type intermediate, and uses `.` after value-type intermediates (e.g., structs). Value types do not use null-conditional chaining because they cannot be null.
 
 **Examples of flattening at various depths:**
@@ -659,7 +661,7 @@ Excludes a property or field from forge mapping. By default, the member is skipp
 - On a **destination** member, the member is never assigned.
 - On a **source** member, the member is never read — including as a step in a flattening path, which is how you resolve an ambiguous flattening (FKF530).
 
-The generator emits **FKF528** (Warning) only when the attribute can't take effect: its type isn't the source or destination of any forge method, or `Side` names a side the type is never used on (e.g. `Side = Destination` on a type that is only ever a source).
+The generator emits **FKF528** (Warning) only when the attribute can't take effect: its type isn't the source or destination of any forge method, or `Side` names a side the type is never used on (e.g. `Side = Destination` on a type that is only ever a source). A type reached through a flattening path (`Address` in `Source.Address.City`, with `AllowFlattening = true`) counts as a source, so an ignore that blocks the path isn't reported.
 
 ```csharp
 public class Source
@@ -1102,6 +1104,7 @@ var apiData = ApiForges.ToApiFormat(user);
 - **FKF700** — Dictionary key type is not string (only `Dictionary<string, T>` supported)
 - **FKF701** — Unsupported dictionary value type (complex types, collections)
 - **FKF702** — ReturnNull policy used on non-nullable type
+- **FKF703** (Warning) — a dictionary-to-object destination member is get-only or `init`-only. The method assigns after `new T()`, so the member is skipped and keeps its initial value
 
 ---
 
@@ -1346,7 +1349,7 @@ public static partial IAnimalDto MapAny(Animal source);
 | `FKF805` | Error | `GenerateExpression = true` on polymorphic method |
 | `FKF806` | Error | Duplicate derived source type |
 | `FKF807` | Error | `[ForgePolymorphic]` on a method without `[Forge]` on containing class |
-| `FKF808` | Error | Invalid arguments (non-class derived type or `null` method name) |
+| `FKF808` | Error | Invalid arguments (derived type is not a named type — an array, pointer, type parameter, or `null` — or `null` method name) |
 
 ---
 

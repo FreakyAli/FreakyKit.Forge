@@ -134,6 +134,51 @@ public sealed class NewMemberDiagnosticsTests : AnalyzerTestBase
         AssertContainsDiagnostic(source, "FKF107");
     }
 
+    [Theory]
+    [InlineData("public int Id { get; private set; }")]
+    [InlineData("public int Id { get; }")]
+    public void FKF107_InheritedReadOnlyDestMemberHasSourceMatch_EmitsInfo(string baseMember)
+    {
+        // The read-only member is declared on the destination's base class
+        var source = $$"""
+            using FreakyKit.Forge;
+            namespace TestNs
+            {
+                public class Source   { public int Id { get; set; } public string Name { get; set; } = ""; }
+                public class DestBase { {{baseMember}} }
+                public class Dest : DestBase { public string Name { get; set; } = ""; }
+                [Forge]
+                public static partial class MyForges
+                {
+                    public static partial Dest ToDest(Source source);
+                }
+            }
+            """;
+        AssertContainsDiagnostic(source, "FKF107");
+        AssertDiagnosticSeverity(source, "FKF107", Microsoft.CodeAnalysis.DiagnosticSeverity.Info);
+    }
+
+    [Fact]
+    public void FKF107_DerivedNewPropertyWithSetter_HidesReadOnlyBaseMember_NoInfo()
+    {
+        // The most-derived declaration decides: Dest re-declares Id with a public setter
+        const string source = """
+            using FreakyKit.Forge;
+            namespace TestNs
+            {
+                public class Source   { public int Id { get; set; } }
+                public class DestBase { public int Id { get; private set; } }
+                public class Dest : DestBase { public new int Id { get; set; } }
+                [Forge]
+                public static partial class MyForges
+                {
+                    public static partial Dest ToDest(Source source);
+                }
+            }
+            """;
+        AssertNotContainsDiagnostic(source, "FKF107");
+    }
+
     [Fact]
     public void FKF107_ReadOnlyDestMemberNoSourceMatch_NoInfo()
     {

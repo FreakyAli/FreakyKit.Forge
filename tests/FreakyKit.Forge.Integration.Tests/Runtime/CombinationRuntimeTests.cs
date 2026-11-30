@@ -150,14 +150,15 @@ public sealed class CombinationRuntimeTests : RuntimeScenarioTestBase
                     {
                         var target = new PersonDto { Name = "old" };
                         Forges.Apply(new Person { Name = "new", Home = new Address { City = "Lima" } }, target);
+                        var cityAfterFirst = target.Home?.City ?? "<null>";
                         Forges.Apply(new Person { Name = "newer", Home = null }, target);
-                        return $"{target.Name}|{target.Home == null}|{target.Updates}";
+                        return $"{cityAfterFirst}|{target.Name}|{target.Home == null}|{target.Updates}";
                     }
                 }
             }
             """);
-        // Without IgnoreIfNull, a null nested source clears the destination member.
-        Assert.Equal("newer|True|2", result);
+        // The first call forges Home; without IgnoreIfNull, the second call's null nested source clears it.
+        Assert.Equal("Lima|newer|True|2", result);
     }
 
     [Fact]
@@ -167,12 +168,19 @@ public sealed class CombinationRuntimeTests : RuntimeScenarioTestBase
             using FreakyKit.Forge;
             namespace S
             {
-                public class BaseEntity { public int Id { get; set; } }
-                public class BaseDto    { public int Id { get; set; } }
+                public class Owner      { public string Name { get; set; } = ""; }
+                public class BaseEntity { public int Id { get; set; } public Owner Owner { get; set; } = new(); }
+                public class BaseDto    { public int Id { get; set; } public string OwnerName { get; set; } = ""; }
                 public class Person : BaseEntity { public string Name { get; set; } = ""; }
                 public class PersonDto : BaseDto  { public string Name { get; set; } = ""; }
 
-                [Forge] public static partial class BaseForges { public static partial void ApplyBase(BaseEntity source, BaseDto target); }
+                // Only the profile flattens Owner.Name, so OwnerName is set only if its assignments are merged.
+                [Forge]
+                public static partial class BaseForges
+                {
+                    [ForgeMethod(AllowFlattening = true)]
+                    public static partial void ApplyBase(BaseEntity source, BaseDto target);
+                }
 
                 [Forge]
                 [ForgeIncludes(typeof(BaseForges))]
@@ -183,13 +191,13 @@ public sealed class CombinationRuntimeTests : RuntimeScenarioTestBase
                     public static string Run()
                     {
                         var dto = new PersonDto();
-                        PersonForges.Apply(new Person { Id = 5, Name = "Kai" }, dto);
-                        return $"{dto.Id}|{dto.Name}";
+                        PersonForges.Apply(new Person { Id = 5, Name = "Kai", Owner = new Owner { Name = "ops" } }, dto);
+                        return $"{dto.Id}|{dto.Name}|{dto.OwnerName}";
                     }
                 }
             }
             """);
-        Assert.Equal("5|Kai", result);
+        Assert.Equal("5|Kai|ops", result);
     }
 
     [Fact]
@@ -453,15 +461,25 @@ public sealed class CombinationRuntimeTests : RuntimeScenarioTestBase
                     public static partial AddressDto ToAddressDto(Address source);
                     [ForgeMethod(AllowNestedForging = true)]
                     public static partial PersonDto ToDto(Person source);
+
+                    // Forge-eligible shape but no [ForgeMethod]: explicit mode must leave it to this hand-written
+                    // body. If the generator forged it anyway, it would be a second implementation (CS0757)
+                    // and the scenario would not build.
+                    public static partial PersonDto ToDtoByHand(Person source);
+                    public static partial PersonDto ToDtoByHand(Person source) => new() { Home = new AddressDto { City = "hand" } };
                 }
 
                 public static class Scenario
                 {
-                    public static string Run() => Forges.ToDto(new Person { Home = new Address { City = "Turku" } }).Home.City;
+                    public static string Run()
+                    {
+                        var person = new Person { Home = new Address { City = "Turku" } };
+                        return $"{Forges.ToDto(person).Home.City}|{Forges.ToDtoByHand(person).Home.City}";
+                    }
                 }
             }
             """);
-        Assert.Equal("Turku", result);
+        Assert.Equal("Turku|hand", result);
     }
 
     [Fact]

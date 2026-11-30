@@ -91,7 +91,7 @@ public sealed class MethodShapeTests : AnalyzerTestBase
 
     [Fact]
     public void FKF030_UniqueForgeNames_NoError() =>
-        AssertNotContainsDiagnostic("""
+        AssertToolchainNotContainsDiagnostic("""
             using FreakyKit.Forge;
             namespace TestNs
             {

@@ -448,4 +448,55 @@ public sealed class OrphanedAttributesValidationTests : GeneratorTestBase
         var diag = Assert.Single(result.Diagnostics, d => d.Id == "FKF527");
         Assert.Contains("is not the source or destination of any forge method", diag.GetMessage());
     }
+
+    [Theory]
+    [InlineData("[ForgeIgnore]")]
+    [InlineData("[ForgeIgnore(Side = ForgeIgnoreSide.Source)]")]
+    public void FKF528_NotReported_WhenIgnoreBlocksAFlatteningPath(string ignore)
+    {
+        // Address is only reached through Source.Address. The ignore stops Address.City from being
+        // flattened into Dest.AddressCity, so it has an effect.
+        var result = RunGenerator($$"""
+            using FreakyKit.Forge;
+            namespace TestNs
+            {
+                public class Address { {{ignore}} public string City { get; set; } = ""; }
+                public class Source  { public Address Address { get; set; } = new(); }
+                public class Dest    { public string AddressCity { get; set; } = ""; }
+
+                [Forge]
+                public static partial class Forges
+                {
+                    [ForgeMethod(AllowFlattening = true)]
+                    public static partial Dest ToDest(Source source);
+                }
+            }
+            """);
+
+        Assert.DoesNotContain(result.Diagnostics, d => d.Id == "FKF528");
+        Assert.DoesNotContain("AddressCity = ", AssertSingleGeneratedFile(result));
+    }
+
+    [Fact]
+    public void FKF528_StillReported_ForNestedTypeWhenFlatteningIsOff()
+    {
+        var result = RunGenerator("""
+            using FreakyKit.Forge;
+            namespace TestNs
+            {
+                public class Address { [ForgeIgnore] public string City { get; set; } = ""; }
+                public class Source  { public Address Address { get; set; } = new(); }
+                public class Dest    { public string AddressCity { get; set; } = ""; }
+
+                [Forge]
+                public static partial class Forges
+                {
+                    public static partial Dest ToDest(Source source);
+                }
+            }
+            """);
+
+        var diag = Assert.Single(result.Diagnostics, d => d.Id == "FKF528");
+        Assert.Contains("Address.City", diag.GetMessage());
+    }
 }

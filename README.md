@@ -87,19 +87,20 @@ Switching from another mapping library? These guides cover every pattern side by
 
 ## Installation
 
-Add one package:
+Add the generator and the analyzer:
 
 ```xml
 <ItemGroup>
     <PackageReference Include="FreakyKit.Forge.Generator" Version="1.5.0" />
+    <PackageReference Include="FreakyKit.Forge.Analyzers" Version="1.5.0" />
 </ItemGroup>
 ```
 
-`Generator` writes your mapping bodies at compile time and brings `FreakyKit.Forge.Analyzers` (104 build-time diagnostics plus code fixes) and the core `FreakyKit.Forge` attributes with it — you never add those separately.
+`Generator` writes your mapping bodies at compile time and brings the core `FreakyKit.Forge` attributes with it. `Analyzers` adds build-time checks and code fixes; together they report 105 diagnostics.
+
+> **After 1.5.0:** `Generator` depends on `Analyzers`, so the first line is all you need. On 1.5.0 and earlier, keep both — several "this member was skipped" diagnostics (FKF100, FKF107, FKF300, …) come only from the analyzer.
 
 Prefer to start from a template? `dotnet new install FreakyKit.Forge.Templates`, then `dotnet new forge-mapper -n Person --source Person --destination PersonDto` (add `--update`, `--expression`, or `--collection` for those methods).
-
-> **1.5.0 and earlier:** the analyzer is not included yet — also add `<PackageReference Include="FreakyKit.Forge.Analyzers" Version="1.5.0" />`. Several "this member was skipped" diagnostics (FKF100, FKF107, FKF300, …) come only from the analyzer.
 
 See the [full installation guide](docs/installation.md) for lightweight setups, the optional conventions package, local development without NuGet, and custom Roslyn tooling.
 
@@ -142,7 +143,7 @@ For the complete Forge glossary with examples, see the [Key Terms section in att
 - **Before/after hooks** — run custom logic before or after mapping via partial methods
 - **Implicit and explicit modes** — control which methods get generated
 - **Strict mapping (drift detection)** — opt-in error-level diagnostics when source/destination types drift apart
-- **Rich diagnostics** — 104 diagnostics across 9 categories guide you at build time
+- **Rich diagnostics** — 105 diagnostics across 9 categories guide you at build time
 - **Circular forge detection** — detects and reports circular dependencies in nested forge methods at compile time
 - **Top-level collection projection** — declare a `List<Dest> ToList(List<Source> source)` method and the generator produces the LINQ projection automatically
 - **Top-level dictionary projection** — declare a `Dictionary<string, Dest> ToDict(Dictionary<string, Source> source)` method and the generator produces an efficient `foreach`-based conversion
@@ -221,7 +222,7 @@ The meaningful comparison is against reflection-based mappers — see [docs/benc
 | Package | Install? | Downloads | What it does |
 |---------|:--------:|:---------:|--------------|
 | [**FreakyKit.Forge.Generator**](https://www.nuget.org/packages/FreakyKit.Forge.Generator) | ✅ Always | ![NuGet Downloads](https://img.shields.io/nuget/dt/FreakyKit.Forge.Generator?style=flat-square) | Roslyn source generator — writes your mapping method bodies at compile time |
-| [**FreakyKit.Forge.Analyzers**](https://www.nuget.org/packages/FreakyKit.Forge.Analyzers) | ✅ Included | ![NuGet Downloads](https://img.shields.io/nuget/dt/FreakyKit.Forge.Analyzers?style=flat-square) | Roslyn analyzer + code fixes — 104 build-time diagnostics. Comes with Generator (add it yourself on 1.5.0 and earlier) |
+| [**FreakyKit.Forge.Analyzers**](https://www.nuget.org/packages/FreakyKit.Forge.Analyzers) | ✅ Included | ![NuGet Downloads](https://img.shields.io/nuget/dt/FreakyKit.Forge.Analyzers?style=flat-square) | Roslyn analyzer + code fixes — build-time checks. Add it yourself on 1.5.0 and earlier; comes with Generator after 1.5.0 |
 | [**FreakyKit.Forge**](https://www.nuget.org/packages/FreakyKit.Forge) | ⛔ Never directly | ![NuGet Downloads](https://img.shields.io/nuget/dt/FreakyKit.Forge?style=flat-square) | Core attributes and enums — pulled in automatically by Generator |
 | [**FreakyKit.Forge.Conventions**](https://www.nuget.org/packages/FreakyKit.Forge.Conventions) | 🔧 Optional | ![NuGet Downloads](https://img.shields.io/nuget/dt/FreakyKit.Forge.Conventions?style=flat-square) | Naming helpers — `ForgeConventions.ForgeClassName("Person")` → `"PersonForges"` |
 | [**FreakyKit.Forge.Templates**](https://www.nuget.org/packages/FreakyKit.Forge.Templates) | 🔧 Optional | ![NuGet Downloads](https://img.shields.io/nuget/dt/FreakyKit.Forge.Templates?style=flat-square) | `dotnet new forge-mapper` — scaffolds a `[Forge]` mapper class |
@@ -828,6 +829,7 @@ See [docs/diagnostics.md](docs/diagnostics.md) for the full diagnostics referenc
 | FKF700 | Error | Dictionary key type not string |
 | FKF701 | Error | Unsupported dictionary value type |
 | FKF702 | Error | `ReturnNull` policy on non-nullable type |
+| FKF703 | Warning | Dictionary destination member can't be set (get-only or init-only) |
 | FKF800 | Error | Polymorphic mapping method not found |
 | FKF801 | Error | Polymorphic return type not assignable |
 | FKF802 | Error | Polymorphic source type not assignable |

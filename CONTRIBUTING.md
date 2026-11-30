@@ -90,10 +90,10 @@ FreakyKit.Forge/
 | `src/FreakyKit.Forge.Analyzers/ForgeAnalyzer.cs` | Main analyzer logic |
 | `src/FreakyKit.Forge.Generator/ForgeGenerator.cs` | Main generator logic |
 | `src/FreakyKit.Forge.Generator/Models/ForgeMethodModel.cs` | Data model for code generation |
-| `src/Shared/ForgeMatching.cs` | Matching rules shared by generator and analyzer (flattening, type identity, `[ForgeIgnore]` side) |
+| `src/Shared/ForgeMatching.cs` | Matching rules shared by generator and analyzer (flattening, type identity, `[ForgeIgnore]` side, `[ForgeMap]` names, accessibility incl. `[InternalsVisibleTo]`, read-only/init-only detection) |
 | `src/FreakyKit.Forge.Diagnostics/ForgeDiagnostics.cs` | Every diagnostic descriptor (single source of truth) |
 | `src/FreakyKit.Forge.Diagnostics/AnalyzerReleases.Unshipped.md` | Release tracking — add a row for each new diagnostic |
-| `tests/FreakyKit.Forge.Integration.Tests/Runtime/RuntimeScenarioTestBase.cs` | `RunScenario(source)` — compile and run generated code |
+| `tests/FreakyKit.Forge.Integration.Tests/Runtime/RuntimeScenarioTestBase.cs` | `RunScenario(source)` — compile and run generated code; `RunScenario(sources, librarySource)` for several files or a referenced assembly. Fails on any error and on analyzer/generator crashes |
 
 ## Development Workflow
 
@@ -340,7 +340,7 @@ The project consists of two main components:
 
 Rules that keep them consistent:
 
-- **One owner per diagnostic.** A diagnostic is reported by the generator or by the analyzer, never both (`ForgeAnalyzer.GeneratorOwnedIds` lists the generator's). The analyzer test base enforces it.
+- **One owner per diagnostic.** A diagnostic is reported by the generator or by the analyzer, never both (`ForgeAnalyzer.GeneratorOwnedIds` lists the generator's). The analyzer test base enforces it. In analyzer tests, assert on a generator-owned ID with the `AssertToolchain*` helpers; the analyzer-only helpers (`AssertContainsDiagnostic`, …) fail for those IDs, because the analyzer never reports them.
 - **Shared matching rules.** Logic that decides whether or how a member maps belongs in `src/Shared/ForgeMatching.cs`, which is compiled into both. A private copy in one component will drift from the other.
 - **No silent skips.** Every member or method the generator skips must be explained by a diagnostic from one of the two.
 - **Cacheable pipeline values.** Generator models must be value-equatable and must not hold `Compilation`, `ISymbol`, `SemanticModel`, or `SyntaxNode`; diagnostics travel as `DiagnosticInfo`. `IncrementalCachingTests` checks this.

@@ -36,7 +36,7 @@ public sealed class ConstructionTests : AnalyzerTestBase
 
     [Fact]
     public void FKF500_SingleViableConstructor_NoError() =>
-        AssertNotContainsDiagnostic("""
+        AssertToolchainNotContainsDiagnostic("""
             using FreakyKit.Forge;
             namespace TestNs
             {
@@ -82,7 +82,7 @@ public sealed class ConstructionTests : AnalyzerTestBase
 
     [Fact]
     public void FKF501_AllConstructorParamsSatisfied_NoError() =>
-        AssertNotContainsDiagnostic("""
+        AssertToolchainNotContainsDiagnostic("""
             using FreakyKit.Forge;
             namespace TestNs
             {
@@ -128,7 +128,7 @@ public sealed class ConstructionTests : AnalyzerTestBase
 
     [Fact]
     public void FKF502_ParameterlessConstructorExists_NoError() =>
-        AssertNotContainsDiagnostic("""
+        AssertToolchainNotContainsDiagnostic("""
             using FreakyKit.Forge;
             namespace TestNs
             {

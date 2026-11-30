@@ -60,7 +60,8 @@ No registration, no DI, no startup cost. Declare your mappings; the source gener
 ```xml
 <!-- Add to your .csproj -->
 <PackageReference Include="FreakyKit.Forge.Generator" Version="1.5.0" />
-<!-- 1.5.0 and earlier: also add FreakyKit.Forge.Analyzers -->
+<PackageReference Include="FreakyKit.Forge.Analyzers" Version="1.5.0" />
+<!-- After 1.5.0, Generator brings Analyzers with it and the second line can go -->
 ```
 
 ```csharp

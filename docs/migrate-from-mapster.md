@@ -2,7 +2,7 @@
 
 A pattern-by-pattern migration guide for teams moving from Mapster to Forge. Mapster supports both reflection-based and code-generation approaches — this guide covers both.
 
-> **Why migrate?** Mapster's reflection mode has runtime overhead; its code-generation mode (Mapster.Tool) generates code but still requires a runtime dependency. Forge is pure compile-time: zero runtime dependencies, zero reflection, and 104 build-time diagnostics that catch mistakes before you run.
+> **Why migrate?** Mapster's reflection mode has runtime overhead; its code-generation mode (Mapster.Tool) generates code but still requires a runtime dependency. Forge is pure compile-time: zero runtime dependencies, zero reflection, and 105 build-time diagnostics that catch mistakes before you run.
 
 ---
 
@@ -55,7 +55,8 @@ No runtime configuration, no DI:
 
 ```xml
 <PackageReference Include="FreakyKit.Forge.Generator" Version="1.5.0" />
-<!-- 1.5.0 and earlier: also add FreakyKit.Forge.Analyzers -->
+<PackageReference Include="FreakyKit.Forge.Analyzers" Version="1.5.0" />
+<!-- After 1.5.0, Generator brings Analyzers with it and the second line can go -->
 ```
 
 ```csharp
