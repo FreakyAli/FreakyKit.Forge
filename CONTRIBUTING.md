@@ -63,24 +63,24 @@ All tests should pass. See [Running Tests](#running-tests) for more details.
 ```
 FreakyKit.Forge/
 ├── src/
-│   ├── FreakyKit.Forge/                    # Core attributes and enums
-│   │   ├── ForgeAttribute.cs
-│   │   ├── ForgeMethodAttribute.cs
-│   │   ├── ForgeMode.cs
-│   │   └── ... (other attributes)
+│   ├── FreakyKit.Forge/                    # Core attributes and enums ([Forge], [ForgeMethod], [ForgeMap], ...)
 │   ├── FreakyKit.Forge.Generator/          # Source generator (netstandard2.0)
-│   │   ├── ForgeGenerator.cs               # Main generator entry point
-│   │   ├── Models/ForgeMethodModel.cs      # Code generation data model
-│   │   └── ...
-│   └── FreakyKit.Forge.Analyzers/          # Roslyn analyzer (netstandard2.0)
-│       ├── ForgeAnalyzer.cs                # Main analyzer entry point
-│       └── ...
+│   │   ├── ForgeGenerator.cs               # Extraction + code generation
+│   │   └── Models/                         # Value-equatable pipeline models (incl. DiagnosticInfo)
+│   ├── FreakyKit.Forge.Analyzers/          # Roslyn analyzer (netstandard2.0)
+│   ├── FreakyKit.Forge.CodeFixes/          # Code fix providers (packed into the Analyzers package)
+│   ├── FreakyKit.Forge.Diagnostics/        # All diagnostic descriptors + AnalyzerReleases.*.md
+│   ├── FreakyKit.Forge.Conventions/        # Optional naming helpers
+│   ├── FreakyKit.Forge.Templates/          # `dotnet new forge-mapper` template package
+│   └── Shared/ForgeMatching.cs             # Matching rules compiled into BOTH generator and analyzer
 ├── tests/
-│   ├── FreakyKit.Forge.Generator.Tests/    # Generator unit tests (net8.0)
-│   ├── FreakyKit.Forge.Analyzers.Tests/    # Analyzer unit tests (net8.0)
-│   └── FreakyKit.Forge.Integration.Tests/  # End-to-end integration tests (net8.0)
+│   ├── FreakyKit.Forge.Generator.Tests/    # Generator tests + snapshots + incremental-caching tests
+│   ├── FreakyKit.Forge.Analyzers.Tests/    # Analyzer + code fix tests (also check analyzer/generator ownership)
+│   ├── FreakyKit.Forge.Integration.Tests/  # Generator + analyzer together
+│   │   └── Runtime/                        # Compile, load, and execute generated mappers
+│   └── FreakyKit.Forge.EFCore.Tests/       # Projection expressions against real EF Core 8 + Sqlite
 ├── docs/                                    # User documentation
-└── samples/                                 # Example projects
+└── samples/                                 # Console samples + ASP.NET Core/EF Core sample
 ```
 
 ### Key Files
@@ -90,6 +90,10 @@ FreakyKit.Forge/
 | `src/FreakyKit.Forge.Analyzers/ForgeAnalyzer.cs` | Main analyzer logic |
 | `src/FreakyKit.Forge.Generator/ForgeGenerator.cs` | Main generator logic |
 | `src/FreakyKit.Forge.Generator/Models/ForgeMethodModel.cs` | Data model for code generation |
+| `src/Shared/ForgeMatching.cs` | Matching rules shared by generator and analyzer (flattening, type identity, `[ForgeIgnore]` side) |
+| `src/FreakyKit.Forge.Diagnostics/ForgeDiagnostics.cs` | Every diagnostic descriptor (single source of truth) |
+| `src/FreakyKit.Forge.Diagnostics/AnalyzerReleases.Unshipped.md` | Release tracking — add a row for each new diagnostic |
+| `tests/FreakyKit.Forge.Integration.Tests/Runtime/RuntimeScenarioTestBase.cs` | `RunScenario(source)` — compile and run generated code |
 
 ## Development Workflow
 
@@ -163,9 +167,10 @@ dotnet test --filter "FullyQualifiedName~TestName"
 
 ### Test Projects
 
-- **Generator Tests** — Snapshot tests for generated code, model transformations, edge cases
-- **Analyzer Tests** — Diagnostic rules, error messages, code analysis validation
-- **Integration Tests** — End-to-end scenarios combining generator + analyzer
+- **Generator Tests** — Generated-code assertions, snapshot tests, incremental-caching tests (`IncrementalCachingTests`)
+- **Analyzer Tests** — Diagnostic rules and code fixes. The test base also runs the generator and fails if any diagnostic ID is reported by both (every diagnostic has exactly one owner)
+- **Integration Tests** — Generator + analyzer together. `Runtime/` scenarios compile the generated code, load it, call a `Scenario.Run()` method, and assert the result; `PatternRuntimeTests` runs every recipe in `docs/patterns.md`
+- **EF Core Tests** — Projection expressions translated and executed against EF Core 8 + Sqlite
 
 ## Common Workflows
 
@@ -254,6 +259,14 @@ dotnet test --no-build          # Use fresh binaries
 
 **Why:** Integration tests load the compiled generator/analyzer from disk. Stale binaries cause misleading failures.
 
+### `MissingFieldException` / `MissingMethodException` from the generator in a real build
+
+**Problem:** `warning CS8785: Generator 'ForgeGenerator' failed ... MissingFieldException` while building a sample or the EF Core tests, but unit tests pass.
+
+**Solution:** `dotnet build-server shutdown`, then build again.
+
+**Why:** The shared compiler server keeps analyzer assemblies loaded between builds. After building another branch or worktree, it can still hold an older `FreakyKit.Forge.Diagnostics.dll` with the same assembly version.
+
 ### Test Timeouts or Hangs
 
 **Problem:** Tests hang or timeout during execution
@@ -271,11 +284,10 @@ dotnet test --no-build          # Use fresh binaries
 **Problem:** Snapshot tests fail after code changes
 
 **Solution:**
-1. Review the diff to ensure the generated code looks correct
-2. If intentional, update the snapshot:
-   - Most snapshot libraries have an "accept" or "update" mode
-   - Check the test project's snapshot testing configuration
-3. Commit the updated snapshots with your change
+1. A failing snapshot test writes the new output next to the test binaries:
+   `tests/FreakyKit.Forge.Generator.Tests/bin/Debug/net8.0/Snapshots/<Test>.received.cs`
+2. Diff it against `tests/FreakyKit.Forge.Generator.Tests/Snapshots/<Test>.verified.cs`
+3. If the change is intended, copy the `.received.cs` content over the `.verified.cs` file and commit it with your change
 
 ### Build Errors in Generated Code
 
@@ -326,7 +338,13 @@ The project consists of two main components:
 - **Generator** — Runs at compile time to generate mapping code
 - **Analyzer** — Provides build-time diagnostics and validation
 
-Both are standard Roslyn components. Refer to existing source files and tests when making changes.
+Rules that keep them consistent:
+
+- **One owner per diagnostic.** A diagnostic is reported by the generator or by the analyzer, never both (`ForgeAnalyzer.GeneratorOwnedIds` lists the generator's). The analyzer test base enforces it.
+- **Shared matching rules.** Logic that decides whether or how a member maps belongs in `src/Shared/ForgeMatching.cs`, which is compiled into both. A private copy in one component will drift from the other.
+- **No silent skips.** Every member or method the generator skips must be explained by a diagnostic from one of the two.
+- **Cacheable pipeline values.** Generator models must be value-equatable and must not hold `Compilation`, `ISymbol`, `SemanticModel`, or `SyntaxNode`; diagnostics travel as `DiagnosticInfo`. `IncrementalCachingTests` checks this.
+- **Type names in generated code** go through `BuildShortTypeName`, which qualifies a name with `global::` when the short name would be ambiguous.
 
 ## Adding Features
 
@@ -340,9 +358,11 @@ Both are standard Roslyn components. Refer to existing source files and tests wh
 
 ### Feature Checklist
 
-- [ ] Tests written and passing
-- [ ] Documentation updated
+- [ ] Tests written and passing — including a `Runtime/` scenario that runs the generated code
+- [ ] New diagnostics: descriptor in `ForgeDiagnostics.cs`, row in `AnalyzerReleases.Unshipped.md`, positive and negative tests, entry in `docs/diagnostics.md`
+- [ ] Documentation updated (and `llms.txt` / `docs/patterns.md` kept in sync)
 - [ ] README updated (if user-facing)
+- [ ] `CHANGELOG.md` entry under Unreleased
 - [ ] No breaking changes (or documented as breaking)
 - [ ] All tests pass locally
 
@@ -424,7 +444,12 @@ Maintain backward compatibility unless there's a strong reason not to:
 | `docs/installation.md` | Installation and setup instructions |
 | `docs/attributes.md` | Attribute reference and options |
 | `docs/diagnostics.md` | Analyzer diagnostic codes and messages |
-| `docs/patterns.md` | Usage patterns and recipes |
+| `docs/patterns.md` | Usage patterns and recipes (each one is executed by `PatternRuntimeTests`) |
+| `docs/projections.md` | Expression projections (`GenerateExpression`) and EF Core behavior |
+| `docs/generator.md` / `docs/analyzer.md` | How the generator and analyzer work, ownership, shared rules |
+| `docs/future-plans.md` | Backlog — remove items once they're done |
+| `llms.txt` | Condensed reference for AI assistants — keep in sync with the docs |
+| `CHANGELOG.md` | User-visible changes under Unreleased |
 
 ### XML Documentation Comments
 

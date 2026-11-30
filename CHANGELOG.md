@@ -30,35 +30,52 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+**Generated code**
+
+- Generated code names a type `global::`-qualified when its short name would be ambiguous (e.g. `Shop.Data.Order` and `Shop.Contracts.Order` in one mapping, or a same-named type in an imported namespace) and for nested types (`Models.PersonDto`). Previously these failed with CS0104/CS0246. Unambiguous names stay short, so other generated code is unchanged
+- `[ForgeMap(DefaultValue = SomeEnum.Member)]` works for members other than the first: the fallback was emitted as the underlying integer, which only converts implicitly when it is 0 (CS0029)
+- `float`/`double`/`decimal` `DefaultValue` literals are generated with invariant culture; on machines using ',' as the decimal separator they were emitted as `1,5d` and failed to compile
+- Generated code no longer fails with CS0246 when entities, DTOs, and the forge class are in different namespaces: the generated file carries over the forge file's `using` directives and imports the namespaces of the types it names
+- Generator output is now cached between edits: the per-class pipeline result has value equality and carries equatable `DiagnosticInfo` instead of `Diagnostic`. Previously every edit regenerated every forge class in the IDE
+- Forge classes nested inside another class can now be referenced from `[ForgeUses]` and `[ForgeIncludes]`. Previously they were reported as not found (FKF520/FKF533) because their display name was looked up as a metadata name
+- `[ForgeConverter]` methods discovered through `[ForgeUses]` are now called with their fully qualified class name; previously the generated call was unqualified and failed to compile (`CS0103`)
+- `IsInitOnlyMember` now walks the inheritance chain — previously, init-only properties inherited from a base type were not detected, causing invalid generated code (`CS8852`)
+
+**Flattening**
+
 - The analyzer reported a false FKF100 warning for every member mapped by flattening more than one level deep (e.g. `AddressCoordsLat` from `Address.Coords.Lat`), and with `StrictMapping = true` a false FKF110 *error* that failed the build. Flattening is now resolved by one shared implementation (`src/Shared/ForgeMatching.cs`) compiled into both the generator and the analyzer, so they can't disagree
 - Flattening through a self-referencing type works (`ParentName`, `ParentParentName` over `Node.Parent`); a cycle guard silently skipped any path that revisited a type, even one level deep
 - Flattening a value-type leaf through a nullable reference (`int AddressZipCode` from `Address?.ZipCode`) with `GenerateExpression = true` no longer fails to compile (CS0019)
 - Flattened reference-type members no longer get a no-op `?? default!`, which EF translated into `COALESCE(x, NULL)` noise in SQL
 - FKF531 reports the number of navigation levels (3 for `Address.Coords.Point.Code`), matching the docs; FKF106 is no longer emitted alongside the FKF530 error
-- Generated code names a type `global::`-qualified when its short name would be ambiguous (e.g. `Shop.Data.Order` and `Shop.Contracts.Order` in one mapping, or a same-named type in an imported namespace) and for nested types (`Models.PersonDto`). Previously these failed with CS0104/CS0246. Unambiguous names stay short, so other generated code is unchanged
-- `[ForgeMap(DefaultValue = SomeEnum.Member)]` works for members other than the first: the fallback was emitted as the underlying integer, which only converts implicitly when it is 0 (CS0029)
-- `float`/`double`/`decimal` `DefaultValue` literals are generated with invariant culture; on machines using ',' as the decimal separator they were emitted as `1,5d` and failed to compile
-- Generated code no longer fails with CS0246 when entities, DTOs, and the forge class are in different namespaces: the generated file carries over the forge file's `using` directives and imports the namespaces of the types it names
-- Expression projections no longer wrap collection members in a null check. EF couldn't translate it, so it fetched every child column client-side and joined the child table twice (N² rows). The imperative method keeps its null check
 - Flattening follows inherited properties (e.g. `City` declared on a base class of `Address`); previously they were silently skipped and the destination stayed empty. The analyzer's flattening check (FKF100/FKF043) matches
-- The analyzer's flattening and nested-forge checks ignore nullable reference annotations, like the generator (no false FKF100/FKF043 for `string? CustomerName`)
-- FKF100/FKF101/FKF107/FKF300 messages show declared member names (`PasswordHash`) instead of lowercased lookup keys (`passwordhash`)
 - Flattening collects every complete candidate path before deciding. FKF530 (ambiguous flattening, an error) used to fire whenever two property names were prefixes of the destination name, even when only one path actually resolved — blocking valid mappings. It now fires only when more than one complete, type-matching path resolves, and names the selected path. Depth overflow alongside a resolving path reports FKF532
 - Flattening skips source properties marked `[ForgeIgnore]` (Both or Source side), which is the documented way to resolve FKF530. Previously it had no effect on flattening
-- FKF527/FKF528 no longer claim that `[ForgeMap]`/`[ForgeIgnore]` on a source member "has no effect" — both take effect there (key rename, `DefaultValue`, exclusion). They now fire only when the type isn't mapped by any forge method, or `Side` names a side the type is never used on
 - FKF530 message no longer says the longest prefix "was selected"; the documented fixes for FKF530 (dotted `[ForgeMap]`, source `[ForgeIgnore]`) didn't work and were replaced with ones that do
+
+**Nullable reference types**
+
+- The analyzer's flattening and nested-forge checks ignore nullable reference annotations, like the generator (no false FKF100/FKF043 for `string? CustomerName`)
 - Nullable reference annotations no longer block matching. With `<Nullable>enable</Nullable>` (the default for new projects), a member declared `Address?` couldn't use a nested forge method taking `Address` (false FKF200), `List<Address?>` elements couldn't be forged, and flattening into a `string?` destination silently left it unmapped. Nested-forge lookup, converter lookup, and flattening now ignore reference `?` annotations
+
+**Expression projections**
+
+- Expression projections no longer wrap collection members in a null check. EF couldn't translate it, so it fetched every child column client-side and joined the child table twice (N² rows). The imperative method keeps its null check; compiled and run in memory against a null collection, the expression now throws — use the method there
+- Expression projections: a guarded nested-object member (`IgnoreIfNull`, `IgnoreIfDefault`, `Condition`) inside an inlined nested forge method was inlined unconditionally, diverging from the imperative method. It is now excluded with FKF506, matching top-level behavior
+
+**Analyzer and diagnostics**
+
+- FKF100/FKF101/FKF107/FKF300 messages show declared member names (`PasswordHash`) instead of lowercased lookup keys (`passwordhash`)
+- FKF527/FKF528 no longer claim that `[ForgeMap]`/`[ForgeIgnore]` on a source member "has no effect" — both take effect there (key rename, `DefaultValue`, exclusion). They now fire only when the type isn't mapped by any forge method, or `Side` names a side the type is never used on
 - The analyzer no longer reports FKF020 on `OnBefore*`/`OnAfter*` hook implementations
-- Hook examples in `docs/patterns.md` and the migration guides showed bodied hooks without a declaration, which doesn't compile (CS0759). They now declare, then implement
 - 20 diagnostics (FKF020, FKF030, FKF040, FKF041, FKF105, FKF200, FKF201, FKF203, FKF400, FKF401, FKF500–FKF502, FKF800–FKF806) were reported by both the analyzer and the generator, so users saw each twice. Each now has a single owner (FKF020 → analyzer, the rest → generator)
 - The analyzer reported a false FKF200 error for enum → string members, which the generator maps (FKF230). With FKF200 owned by the generator, the false error is gone
 - FKF041 (update destination has no settable members) is now reported when every destination member is init-only; previously the generator produced an update method that assigned nothing
-- Generator output is now cached between edits: the per-class pipeline result has value equality and carries equatable `DiagnosticInfo` instead of `Diagnostic`. Previously every edit regenerated every forge class in the IDE
-- Forge classes nested inside another class can now be referenced from `[ForgeUses]` and `[ForgeIncludes]`. Previously they were reported as not found (FKF520/FKF533) because their display name was looked up as a metadata name
-- `[ForgeConverter]` methods discovered through `[ForgeUses]` are now called with their fully qualified class name; previously the generated call was unqualified and failed to compile (`CS0103`)
 - Analyzer now applies the generator's accessibility rules to accessors: a destination with `private set`/`protected set` (or `internal set` from another assembly) is reported as read-only (FKF107) instead of being treated as mapped, and counts as non-settable for FKF041. Internal getters from another assembly now trigger FKF108. FKF107/FKF108 messages updated to say "accessible to the generated code"
-- Expression projections: a guarded nested-object member (`IgnoreIfNull`, `IgnoreIfDefault`, `Condition`) inside an inlined nested forge method was inlined unconditionally, diverging from the imperative method. It is now excluded with FKF506, matching top-level behavior
-- `IsInitOnlyMember` now walks the inheritance chain — previously, init-only properties inherited from a base type were not detected, causing invalid generated code (`CS8852`)
+
+**Docs**
+
+- Hook examples in `docs/patterns.md` and the migration guides showed bodied hooks without a declaration, which doesn't compile (CS0759). They now declare, then implement
 
 ## [1.5.0] - 2026-07-30
 

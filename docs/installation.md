@@ -25,6 +25,7 @@ Add one package and you're done:
 | `FreakyKit.Forge` | Never directly — it comes for free via Generator |
 | `FreakyKit.Forge.Conventions` | Only if you want naming convention helpers (see below) |
 | `FreakyKit.Forge.Diagnostics` | Only if you're building your own Roslyn analyzers or tools on top of Forge |
+| `FreakyKit.Forge.Templates` | Optional — `dotnet new install` it for the `forge-mapper` template (see below) |
 
 ---
 

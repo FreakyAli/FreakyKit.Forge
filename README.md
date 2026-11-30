@@ -866,7 +866,7 @@ See [CHANGELOG.md](CHANGELOG.md) for a complete history of releases and what cha
 
 ## Roadmap
 
-Features planned for future versions — production-grade real-world benchmarks, reverse mapping, computed properties, generic forge methods, and more. See [docs/future-plans.md](docs/future-plans.md) for the full breakdown with design notes.
+Next up: generic forge methods (one declaration for wrapper types like `ApiResponse<T>` — closed instantiations such as `ApiResponse<Person>` already work today) and moving the remaining member-matching rules into the code shared by the generator and analyzer. See [docs/future-plans.md](docs/future-plans.md) for the details.
 
 ## Troubleshooting
 

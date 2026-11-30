@@ -2,7 +2,7 @@
 
 A pattern-by-pattern migration guide for teams moving from AutoMapper to compile-time mapping with Forge. Each section shows the AutoMapper pattern you're used to, then the Forge equivalent — copy-paste and adapt.
 
-> **Why migrate?** AutoMapper uses runtime reflection. Forge uses Roslyn source generators — your mapping code is generated at compile time, runs as plain C# assignments, and gives you 85 build-time diagnostics instead of runtime surprises. See [benchmarks](benchmarks.md) for the performance difference.
+> **Why migrate?** AutoMapper uses runtime reflection. Forge uses Roslyn source generators — your mapping code is generated at compile time, runs as plain C# assignments, and gives you 104 build-time diagnostics instead of runtime surprises. See [benchmarks](benchmarks.md) for the performance difference.
 
 ---
 

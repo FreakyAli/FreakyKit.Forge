@@ -2,7 +2,7 @@
 
 A pattern-by-pattern migration guide for teams moving from Mapster to Forge. Mapster supports both reflection-based and code-generation approaches — this guide covers both.
 
-> **Why migrate?** Mapster's reflection mode has runtime overhead; its code-generation mode (Mapster.Tool) generates code but still requires a runtime dependency. Forge is pure compile-time: zero runtime dependencies, zero reflection, and 85 build-time diagnostics that catch mistakes before you run.
+> **Why migrate?** Mapster's reflection mode has runtime overhead; its code-generation mode (Mapster.Tool) generates code but still requires a runtime dependency. Forge is pure compile-time: zero runtime dependencies, zero reflection, and 104 build-time diagnostics that catch mistakes before you run.
 
 ---
 
