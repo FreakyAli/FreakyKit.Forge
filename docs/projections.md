@@ -27,6 +27,15 @@ var dtos = await dbContext.People
 The expression property is named `{MethodName}Expression` — so `ToDto` produces `ToDtoExpression`,
 `MapOrder` produces `MapOrderExpression`, and so on.
 
+**Runnable sample:** `samples/FreakyKit.Forge.Samples.EFCore` is a small ASP.NET Core Minimal API on
+EF Core 8 + Sqlite that uses `GenerateExpression = true` end to end — flat, flattened, nested-object,
+and collection projections, each passed straight to `IQueryable.Select(...)`. Run it with
+`dotnet run --project samples/FreakyKit.Forge.Samples.EFCore`, then open `/sql` to see the single
+SQL statement behind the customer list, order list, and order detail projections (the detail query is
+shown without the row limit that `FirstOrDefaultAsync` adds in the endpoint), next to the `Include()`
+query of the imperative version, and `/orders/imperative` to compare with `Include()` plus
+in-memory mapping (which reads every column, including the ones your DTO drops).
+
 ## Requirements
 
 - **EF Core 8 or later** if you intend to use the expression against a database. EF Core 6 and 7
@@ -108,8 +117,16 @@ in these cases. The imperative method still maps the member normally.
 | Non-translatable collection materializer | `HashSet`, `ImmutableArray`, `ImmutableList`, `ImmutableHashSet`, `ReadOnlyCollection` — EF translates only `.ToList()` and `.ToArray()`. Map the collection imperatively or change the destination type to `List<T>` / `T[]`. |
 | Before/after hooks | Hooks invoke arbitrary side-effectful methods which don't exist in expression trees. **FKF505** fires once per method when hooks coexist with `GenerateExpression = true`. The hooks still run when the imperative method is called. |
 
-If every member of a method is excluded (e.g. a hooks-only method), the expression property is
-suppressed entirely.
+Members of **inlined nested forge methods** follow the same rules: each one dropped from the inlined
+object initializer gets its own FKF506 with the full path (e.g. `Address.Zip`). A nested forge method
+from another forge class (`[ForgeUses]`) cannot be inlined, so that whole member is excluded — move the
+method into the same forge class to include it in the projection.
+
+If every member of a method is excluded and construction is parameterless, the projection would be an
+empty `new Dest()`, so the expression property is suppressed and **FKF514** (Warning) says why. FKF514
+also fires when `GenerateExpression = true` is set on a collection projection or dictionary mapping
+method, which don't support expression properties — put the flag on the element method instead and
+call `.Select(Forges.ToDtoExpression)`.
 
 ## Update methods
 
@@ -127,8 +144,23 @@ and blocks generation for the entire class. Drop the flag or split into a create
 | FKF507 | Error | Cycle in nested-forge inlining chain |
 | FKF508 | Warning | Inlined nesting depth exceeds four levels |
 | FKF509 | Error | Inlined nesting depth exceeds seven levels |
+| FKF514 | Warning | `GenerateExpression = true` but no expression property generated (collection/dictionary method, or every member excluded) |
 
 See [diagnostics.md](diagnostics.md) for the full diagnostic catalogue.
+
+## Collections and null
+
+In the expression property, collection members whose elements are projected are emitted **without a
+null check**: `Lines = source.Lines.Select(x => new LineDto { ... }).ToList()`. In SQL a collection
+navigation is never null (no rows project as an empty list), and EF can't translate
+`source.Lines == null` — it would evaluate it client-side, fetch every child column, and join the child
+table a second time. The imperative method keeps its null check. If you compile the expression and run
+it in memory (LINQ-to-objects) against an object whose collection is `null`, it throws — use the method
+there.
+
+Same-type collections that are only copied (`List<string> Tags` → `List<string> Tags`) keep the null
+check in the expression too (`source.Tags != null ? new List<string>(source.Tags) : null`), so a null
+collection comes back as `null` rather than throwing.
 
 ## Caveats
 

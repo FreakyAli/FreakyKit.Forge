@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
 using FreakyKit.Forge.Diagnostics;
+using FreakyKit.Forge.Shared;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
@@ -29,6 +30,8 @@ public sealed class ForgeAnalyzer : DiagnosticAnalyzer
             ForgeDiagnostics.PrivateMethodIgnored,
             ForgeDiagnostics.PrivateVisibilityEnabled,
             ForgeDiagnostics.ForgeMethodDeclaresBody,
+            ForgeDiagnostics.ForgeMethodInvalidShape,
+            ForgeDiagnostics.MemberNotAccessible,
             ForgeDiagnostics.ForgeMethodNameOverloaded,
             ForgeDiagnostics.UpdateModeActivated,
             ForgeDiagnostics.UpdateDestinationNoSettableMembers,
@@ -74,12 +77,14 @@ public sealed class ForgeAnalyzer : DiagnosticAnalyzer
             ForgeDiagnostics.ExpressionMemberExcluded,
             ForgeDiagnostics.ExpressionNestedCycle,
             ForgeDiagnostics.ExpressionDeepNesting,
+            ForgeDiagnostics.ExpressionPropertyNotGenerated,
             ForgeDiagnostics.SameTypeCollectionShared,
             ForgeDiagnostics.SameTypeReferenceShared,
             ForgeDiagnostics.ShareReferenceConflict,
             ForgeDiagnostics.AmbiguousFlatteningAutoResolved,
             ForgeDiagnostics.DeepFlatteningDetected,
             ForgeDiagnostics.FlatteningDepthLimitExceeded,
+            ForgeDiagnostics.FlatteningTypeMismatch,
             ForgeDiagnostics.PolymorphicMethodNotFound,
             ForgeDiagnostics.PolymorphicReturnTypeMismatch,
             ForgeDiagnostics.PolymorphicSourceTypeMismatch,
@@ -88,7 +93,9 @@ public sealed class ForgeAnalyzer : DiagnosticAnalyzer
             ForgeDiagnostics.PolymorphicExpressionNotSupported,
             ForgeDiagnostics.PolymorphicDuplicateSourceType,
             ForgeDiagnostics.ForgePolymorphicWithoutForgeClass,
+            ForgeDiagnostics.PolymorphicInvalidArguments,
             ForgeDiagnostics.LossyImplicitConversion,
+            ForgeDiagnostics.UnsupportedForgeMethodType,
             ForgeDiagnostics.IncludesForgeClassNotFound,
             ForgeDiagnostics.IncludesClassNotForge,
             ForgeDiagnostics.CircularForgeIncludesProfile,
@@ -98,8 +105,28 @@ public sealed class ForgeAnalyzer : DiagnosticAnalyzer
             ForgeDiagnostics.IncludesDestMemberNotFound,
             ForgeDiagnostics.IncludesConstructorHandlesMember,
             ForgeDiagnostics.IncludesInitOnlyInUpdateSkipped,
-            ForgeDiagnostics.IncludesDiamondDedup
+            ForgeDiagnostics.IncludesDiamondDedup,
+            ForgeDiagnostics.IncludesProfileMethodFailed
         );
+
+    /// <summary>
+    /// Diagnostics owned by the source generator. The generator must detect these to decide whether to
+    /// generate (and it reports them), so the analyzer reporting them too would show every one twice.
+    /// The analyzer still evaluates the same conditions for its own control flow but never reports these.
+    /// Every diagnostic has exactly one owner; <c>DiagnosticOwnershipTests</c> enforces no overlap.
+    /// </summary>
+    internal static readonly ImmutableHashSet<string> GeneratorOwnedIds = ImmutableHashSet.Create(
+        "FKF030", "FKF040", "FKF041", "FKF105",
+        "FKF200", "FKF201", "FKF203",
+        "FKF400", "FKF401",
+        "FKF500", "FKF501", "FKF502",
+        "FKF800", "FKF801", "FKF802", "FKF803", "FKF804", "FKF805", "FKF806");
+
+    private static void Report(SymbolAnalysisContext context, Diagnostic diagnostic)
+    {
+        if (GeneratorOwnedIds.Contains(diagnostic.Id)) return;
+        context.ReportDiagnostic(diagnostic);
+    }
 
     public override void Initialize(AnalysisContext context)
     {
@@ -120,7 +147,7 @@ public sealed class ForgeAnalyzer : DiagnosticAnalyzer
         {
             var loc005 = type.Locations.FirstOrDefault();
             if (loc005 != null)
-                context.ReportDiagnostic(Diagnostic.Create(ForgeDiagnostics.ForgeOnNonClassType, loc005, type.Name));
+                Report(context, Diagnostic.Create(ForgeDiagnostics.ForgeOnNonClassType, loc005, type.Name));
             return;
         }
 
@@ -129,7 +156,7 @@ public sealed class ForgeAnalyzer : DiagnosticAnalyzer
         {
             var loc003 = type.Locations.FirstOrDefault();
             if (loc003 != null)
-                context.ReportDiagnostic(Diagnostic.Create(ForgeDiagnostics.ForgeClassNotStatic, loc003, type.Name));
+                Report(context, Diagnostic.Create(ForgeDiagnostics.ForgeClassNotStatic, loc003, type.Name));
             return;
         }
 
@@ -138,7 +165,7 @@ public sealed class ForgeAnalyzer : DiagnosticAnalyzer
         {
             var loc004 = type.Locations.FirstOrDefault();
             if (loc004 != null)
-                context.ReportDiagnostic(Diagnostic.Create(ForgeDiagnostics.ForgeClassNotPartial, loc004, type.Name));
+                Report(context, Diagnostic.Create(ForgeDiagnostics.ForgeClassNotPartial, loc004, type.Name));
             return;
         }
 
@@ -151,7 +178,7 @@ public sealed class ForgeAnalyzer : DiagnosticAnalyzer
             var classLocation = type.Locations.FirstOrDefault();
             if (classLocation != null)
             {
-                context.ReportDiagnostic(Diagnostic.Create(
+                Report(context, Diagnostic.Create(
                     ForgeDiagnostics.ExplicitModeActivated,
                     classLocation,
                     type.Name));
@@ -164,7 +191,7 @@ public sealed class ForgeAnalyzer : DiagnosticAnalyzer
             var classLocation = type.Locations.FirstOrDefault();
             if (classLocation != null)
             {
-                context.ReportDiagnostic(Diagnostic.Create(
+                Report(context, Diagnostic.Create(
                     ForgeDiagnostics.PrivateVisibilityEnabled,
                     classLocation,
                     type.Name));
@@ -219,10 +246,17 @@ public sealed class ForgeAnalyzer : DiagnosticAnalyzer
             bool looksLikeForgeShape = looksLikeCreateShape || looksLikeUpdateShape;
             if (!looksLikeForgeShape && !hasForgeAttr) continue;
 
+            // Void OnBefore*/OnAfter* methods are hooks, not forge methods (the generator skips them
+            // the same way). A bodied hook without a declaration is a plain C# error (CS0759); calling
+            // it "a forge method with a body" would be wrong.
+            if (!hasForgeAttr && impl.ReturnsVoid &&
+                (impl.Name.StartsWith("OnBefore") || impl.Name.StartsWith("OnAfter")))
+                continue;
+
             var loc = impl.Locations.FirstOrDefault();
             if (loc != null)
             {
-                context.ReportDiagnostic(Diagnostic.Create(
+                Report(context, Diagnostic.Create(
                     ForgeDiagnostics.ForgeMethodDeclaresBody,
                     loc,
                     impl.Name));
@@ -252,7 +286,7 @@ public sealed class ForgeAnalyzer : DiagnosticAnalyzer
                 var loc = member.Locations.FirstOrDefault();
                 if (loc != null)
                 {
-                    context.ReportDiagnostic(Diagnostic.Create(
+                    Report(context, Diagnostic.Create(
                         ForgeDiagnostics.InvalidConverterSignature,
                         loc,
                         member.Name,
@@ -273,7 +307,8 @@ public sealed class ForgeAnalyzer : DiagnosticAnalyzer
                 continue;
             // Include all accessible converters, including private ones on the same class
 
-            var pairKey = (member.Parameters[0].Type.ToDisplayString(), member.ReturnType.ToDisplayString());
+            // Same key as converter lookup: `string` and `string?` are one type pair
+            var pairKey = (TypeIdentity(member.Parameters[0].Type), TypeIdentity(member.ReturnType));
             if (!convertersByTypePair.TryGetValue(pairKey, out var bucket))
             {
                 bucket = new List<IMethodSymbol>();
@@ -289,7 +324,7 @@ public sealed class ForgeAnalyzer : DiagnosticAnalyzer
                 {
                     var loc = m.Locations.FirstOrDefault();
                     if (loc != null)
-                        context.ReportDiagnostic(Diagnostic.Create(
+                        Report(context, Diagnostic.Create(
                             ForgeDiagnostics.DuplicateConverterForTypePair,
                             loc,
                             type.Name,
@@ -321,7 +356,7 @@ public sealed class ForgeAnalyzer : DiagnosticAnalyzer
                 var loc = method.Locations.FirstOrDefault();
                 if (loc != null)
                 {
-                    context.ReportDiagnostic(Diagnostic.Create(
+                    Report(context, Diagnostic.Create(
                         ForgeDiagnostics.MethodIgnoredInExplicitMode,
                         loc,
                         method.Name,
@@ -336,7 +371,7 @@ public sealed class ForgeAnalyzer : DiagnosticAnalyzer
                 var loc = method.Locations.FirstOrDefault();
                 if (loc != null)
                 {
-                    context.ReportDiagnostic(Diagnostic.Create(
+                    Report(context, Diagnostic.Create(
                         ForgeDiagnostics.PrivateMethodIgnored,
                         loc,
                         method.Name,
@@ -367,7 +402,7 @@ public sealed class ForgeAnalyzer : DiagnosticAnalyzer
                     var loc = m.Locations.FirstOrDefault();
                     if (loc != null)
                     {
-                        context.ReportDiagnostic(Diagnostic.Create(
+                        Report(context, Diagnostic.Create(
                             ForgeDiagnostics.ForgeMethodNameOverloaded,
                             loc,
                             kvp.Key,
@@ -396,7 +431,7 @@ public sealed class ForgeAnalyzer : DiagnosticAnalyzer
             var loc = method.Locations.FirstOrDefault();
             if (loc != null)
             {
-                context.ReportDiagnostic(Diagnostic.Create(
+                Report(context, Diagnostic.Create(
                     ForgeDiagnostics.ForgeMethodDeclaresBody,
                     loc,
                     method.Name));
@@ -443,7 +478,7 @@ public sealed class ForgeAnalyzer : DiagnosticAnalyzer
             var loc = method.Locations.FirstOrDefault();
             if (loc != null)
             {
-                context.ReportDiagnostic(Diagnostic.Create(
+                Report(context, Diagnostic.Create(
                     ForgeDiagnostics.UpdateModeActivated,
                     loc,
                     method.Name));
@@ -462,7 +497,7 @@ public sealed class ForgeAnalyzer : DiagnosticAnalyzer
             var loc = method.Locations.FirstOrDefault();
             if (loc != null)
             {
-                context.ReportDiagnostic(Diagnostic.Create(
+                Report(context, Diagnostic.Create(
                     ForgeDiagnostics.FieldsEnabled,
                     loc,
                     method.Name));
@@ -505,7 +540,7 @@ public sealed class ForgeAnalyzer : DiagnosticAnalyzer
                         var effectiveKey = (mapName ?? prop.Name).ToLowerInvariant();
                         if (effectiveKey == kvp.Key)
                         {
-                            isWritable = prop.SetMethod != null && !prop.SetMethod.IsInitOnly;
+                            isWritable = prop.SetMethod != null && !prop.SetMethod.IsInitOnly && IsMemberAccessibleFromStaticContext(prop.SetMethod, forgeAssembly);
                             break;
                         }
                     }
@@ -523,7 +558,7 @@ public sealed class ForgeAnalyzer : DiagnosticAnalyzer
                 var loc = method.Locations.FirstOrDefault();
                 if (loc != null)
                 {
-                    context.ReportDiagnostic(Diagnostic.Create(
+                    Report(context, Diagnostic.Create(
                         ForgeDiagnostics.UpdateDestinationNoSettableMembers,
                         loc,
                         method.Name,
@@ -561,7 +596,7 @@ public sealed class ForgeAnalyzer : DiagnosticAnalyzer
 
         if (method.Parameters.Length != 1 || method.ReturnsVoid)
         {
-            context.ReportDiagnostic(Diagnostic.Create(
+            Report(context, Diagnostic.Create(
                 ForgeDiagnostics.PolymorphicIncompatibleOptions,
                 loc,
                 method.Name,
@@ -583,7 +618,7 @@ public sealed class ForgeAnalyzer : DiagnosticAnalyzer
             {
                 if (namedArg.Key == "GenerateExpression" && namedArg.Value.Value is true)
                 {
-                    context.ReportDiagnostic(Diagnostic.Create(
+                    Report(context, Diagnostic.Create(
                         ForgeDiagnostics.PolymorphicExpressionNotSupported,
                         loc,
                         method.Name));
@@ -604,7 +639,7 @@ public sealed class ForgeAnalyzer : DiagnosticAnalyzer
 
                     if (!isDefault)
                     {
-                        context.ReportDiagnostic(Diagnostic.Create(
+                        Report(context, Diagnostic.Create(
                             ForgeDiagnostics.PolymorphicIncompatibleOptions,
                             loc,
                             method.Name,
@@ -659,7 +694,7 @@ public sealed class ForgeAnalyzer : DiagnosticAnalyzer
             // FKF806: Duplicate derived source type
             if (!seenDerivedTypes.Add(derivedFqn))
             {
-                context.ReportDiagnostic(Diagnostic.Create(
+                Report(context, Diagnostic.Create(
                     ForgeDiagnostics.PolymorphicDuplicateSourceType,
                     loc,
                     method.Name,
@@ -674,7 +709,7 @@ public sealed class ForgeAnalyzer : DiagnosticAnalyzer
                 || (conversion.IsImplicit && conversion.IsReference);
             if (!isDerivedFromSource)
             {
-                context.ReportDiagnostic(Diagnostic.Create(
+                Report(context, Diagnostic.Create(
                     ForgeDiagnostics.PolymorphicSourceTypeMismatch,
                     loc,
                     method.Name,
@@ -689,7 +724,7 @@ public sealed class ForgeAnalyzer : DiagnosticAnalyzer
                 && m.Parameters.Length == 1);
             if (targetMethod == null)
             {
-                context.ReportDiagnostic(Diagnostic.Create(
+                Report(context, Diagnostic.Create(
                     ForgeDiagnostics.PolymorphicMethodNotFound,
                     loc,
                     method.Name,
@@ -705,7 +740,7 @@ public sealed class ForgeAnalyzer : DiagnosticAnalyzer
                 || (returnConversion.IsImplicit && returnConversion.IsReference);
             if (!returnTypeAssignable)
             {
-                context.ReportDiagnostic(Diagnostic.Create(
+                Report(context, Diagnostic.Create(
                     ForgeDiagnostics.PolymorphicReturnTypeMismatch,
                     loc,
                     method.Name,
@@ -730,7 +765,7 @@ public sealed class ForgeAnalyzer : DiagnosticAnalyzer
                 var conv = compilation.ClassifyConversion(currentType, precedingType);
                 if (conv.IsIdentity || (conv.IsImplicit && conv.IsReference))
                 {
-                    context.ReportDiagnostic(Diagnostic.Create(
+                    Report(context, Diagnostic.Create(
                         ForgeDiagnostics.PolymorphicUnreachablePattern,
                         loc,
                         method.Name,
@@ -761,7 +796,7 @@ public sealed class ForgeAnalyzer : DiagnosticAnalyzer
                 string kind = destType.IsStatic ? "a static class"
                     : destType.TypeKind == TypeKind.Interface ? "an interface"
                     : "abstract";
-                context.ReportDiagnostic(Diagnostic.Create(
+                Report(context, Diagnostic.Create(
                     ForgeDiagnostics.DestinationTypeNotInstantiable, loc503, destType.Name, kind));
             }
             return none;
@@ -776,7 +811,7 @@ public sealed class ForgeAnalyzer : DiagnosticAnalyzer
             var loc = forgeMethod.Locations.FirstOrDefault();
             if (loc != null)
             {
-                context.ReportDiagnostic(Diagnostic.Create(
+                Report(context, Diagnostic.Create(
                     ForgeDiagnostics.NoViableConstructor,
                     loc,
                     destType.Name,
@@ -818,7 +853,7 @@ public sealed class ForgeAnalyzer : DiagnosticAnalyzer
             var loc = forgeMethod.Locations.FirstOrDefault();
             if (loc != null)
             {
-                context.ReportDiagnostic(Diagnostic.Create(
+                Report(context, Diagnostic.Create(
                     ForgeDiagnostics.ConstructorAmbiguity,
                     loc,
                     destType.Name));
@@ -845,7 +880,7 @@ public sealed class ForgeAnalyzer : DiagnosticAnalyzer
                 var loc = forgeMethod.Locations.FirstOrDefault();
                 if (loc != null)
                 {
-                    context.ReportDiagnostic(Diagnostic.Create(
+                    Report(context, Diagnostic.Create(
                         ForgeDiagnostics.MissingConstructorParameter,
                         loc,
                         param.Name,
@@ -859,7 +894,7 @@ public sealed class ForgeAnalyzer : DiagnosticAnalyzer
             var loc = forgeMethod.Locations.FirstOrDefault();
             if (loc != null)
             {
-                context.ReportDiagnostic(Diagnostic.Create(
+                Report(context, Diagnostic.Create(
                     ForgeDiagnostics.NoViableConstructor,
                     loc,
                     destType.Name,
@@ -898,7 +933,7 @@ public sealed class ForgeAnalyzer : DiagnosticAnalyzer
             var destMember = destKvp.Value;
 
             // FKF107: read-only destination member that has a matching source member
-            if (IsReadOnlyDestMember(destType, key, isUpdate))
+            if (IsReadOnlyDestMember(destType, key, isUpdate, forgeClass.ContainingAssembly))
             {
                 if (sourceMembers.ContainsKey(key))
                 {
@@ -912,8 +947,8 @@ public sealed class ForgeAnalyzer : DiagnosticAnalyzer
                     {
                         var loc107 = forgeMethod.Locations.FirstOrDefault();
                         if (loc107 != null)
-                            context.ReportDiagnostic(Diagnostic.Create(
-                                ForgeDiagnostics.ReadOnlyDestinationMember, loc107, destType.Name, key));
+                            Report(context, Diagnostic.Create(
+                                ForgeDiagnostics.ReadOnlyDestinationMember, loc107, destType.Name, MemberDisplayName(destType, key)));
                     }
                 }
                 continue;
@@ -922,7 +957,7 @@ public sealed class ForgeAnalyzer : DiagnosticAnalyzer
             if (!sourceMembers.TryGetValue(key, out var srcMember))
             {
                 // Try flattening before reporting FKF100
-                if (allowFlattening && CanFlatten(sourceType, key, destMember.Type, out var sourceNavKey))
+                if (allowFlattening && CanFlatten(sourceType, key, destMember.Type, forgeClass.ContainingAssembly, out var sourceNavKey))
                 {
                     if (sourceNavKey != null)
                         matchedSourceKeys.Add(sourceNavKey);
@@ -938,11 +973,11 @@ public sealed class ForgeAnalyzer : DiagnosticAnalyzer
                     var descriptor = strictMapping
                         ? ForgeDiagnostics.StrictDestinationMemberMissing
                         : ForgeDiagnostics.DestinationMemberMissing;
-                    context.ReportDiagnostic(Diagnostic.Create(
+                    Report(context, Diagnostic.Create(
                         descriptor,
                         loc,
                         destType.Name,
-                        key,
+                        MemberDisplayName(destType, key),
                         sourceType.Name));
                 }
                 continue;
@@ -962,7 +997,7 @@ public sealed class ForgeAnalyzer : DiagnosticAnalyzer
                 var loc = forgeMethod.Locations.FirstOrDefault();
                 if (isValueTypeUnwrap && loc != null)
                 {
-                    context.ReportDiagnostic(Diagnostic.Create(
+                    Report(context, Diagnostic.Create(
                         ForgeDiagnostics.NullableValueTypeMapping,
                         loc,
                         key,
@@ -972,7 +1007,7 @@ public sealed class ForgeAnalyzer : DiagnosticAnalyzer
                 else if (loc != null)
                 {
                     // FKF202: nullable mapping applied automatically
-                    context.ReportDiagnostic(Diagnostic.Create(
+                    Report(context, Diagnostic.Create(
                         ForgeDiagnostics.NullableMappingApplied,
                         loc,
                         key,
@@ -1006,7 +1041,7 @@ public sealed class ForgeAnalyzer : DiagnosticAnalyzer
                     var loc = forgeMethod.Locations.FirstOrDefault();
                     if (loc != null)
                     {
-                        context.ReportDiagnostic(Diagnostic.Create(
+                        Report(context, Diagnostic.Create(
                             ForgeDiagnostics.LossyImplicitConversion,
                             loc,
                             key,
@@ -1026,10 +1061,10 @@ public sealed class ForgeAnalyzer : DiagnosticAnalyzer
                 var loc = forgeMethod.Locations.FirstOrDefault();
                 if (loc != null)
                 {
-                    context.ReportDiagnostic(Diagnostic.Create(
+                    Report(context, Diagnostic.Create(
                         ForgeDiagnostics.NestedForgingDisabled,
                         loc,
-                        key,
+                        MemberDisplayName(destType, key),
                         srcMember.Type.Name,
                         destMember.Type.Name));
                 }
@@ -1040,7 +1075,7 @@ public sealed class ForgeAnalyzer : DiagnosticAnalyzer
                 var loc = forgeMethod.Locations.FirstOrDefault();
                 if (loc != null)
                 {
-                    context.ReportDiagnostic(Diagnostic.Create(
+                    Report(context, Diagnostic.Create(
                         ForgeDiagnostics.IncompatibleMemberTypes,
                         loc,
                         key,
@@ -1063,11 +1098,11 @@ public sealed class ForgeAnalyzer : DiagnosticAnalyzer
                     var descriptor = strictMapping
                         ? ForgeDiagnostics.StrictSourceMemberUnused
                         : ForgeDiagnostics.SourceMemberUnused;
-                    context.ReportDiagnostic(Diagnostic.Create(
+                    Report(context, Diagnostic.Create(
                         descriptor,
                         loc,
                         sourceType.Name,
-                        key,
+                        MemberDisplayName(sourceType, key),
                         destType.Name));
                 }
             }
@@ -1078,7 +1113,7 @@ public sealed class ForgeAnalyzer : DiagnosticAnalyzer
         {
             var loc = forgeMethod.Locations.FirstOrDefault();
             if (loc != null)
-                context.ReportDiagnostic(Diagnostic.Create(
+                Report(context, Diagnostic.Create(
                     ForgeDiagnostics.ZeroMembersMapped,
                     loc,
                     forgeMethod.Name,
@@ -1091,7 +1126,7 @@ public sealed class ForgeAnalyzer : DiagnosticAnalyzer
         {
             var loc = forgeMethod.Locations.FirstOrDefault();
             if (loc != null)
-                context.ReportDiagnostic(Diagnostic.Create(
+                Report(context, Diagnostic.Create(
                     ForgeDiagnostics.FlatteningEnabledNoMatchFound,
                     loc,
                     forgeMethod.Name));
@@ -1132,7 +1167,7 @@ public sealed class ForgeAnalyzer : DiagnosticAnalyzer
                 {
                     var loc = forgeMethod.Locations.FirstOrDefault();
                     if (loc != null)
-                        context.ReportDiagnostic(Diagnostic.Create(
+                        Report(context, Diagnostic.Create(
                             ForgeDiagnostics.ForgeMapTargetNotFound,
                             loc,
                             memberName, type.Name, mapName));
@@ -1171,7 +1206,7 @@ public sealed class ForgeAnalyzer : DiagnosticAnalyzer
                     {
                         var loc = prop.Locations.FirstOrDefault(l => l.IsInSource) ?? forgeMethod.Locations.FirstOrDefault();
                         if (loc != null)
-                            context.ReportDiagnostic(Diagnostic.Create(
+                            Report(context, Diagnostic.Create(
                                 ForgeDiagnostics.MemberBothIgnoredAndMapped, loc, prop.Name, type.Name));
                     }
 
@@ -1182,20 +1217,20 @@ public sealed class ForgeAnalyzer : DiagnosticAnalyzer
                         {
                             var loc102 = forgeMethod.Locations.FirstOrDefault();
                             if (loc102 != null)
-                                context.ReportDiagnostic(Diagnostic.Create(
+                                Report(context, Diagnostic.Create(
                                     ForgeDiagnostics.MemberIgnored, loc102, prop.Name, type.Name));
                         }
                         continue;
                     }
 
                     // FKF108: source member getter absent or inaccessible to generated code
-                    if (isSourceSide && !IsGetterAccessible(prop))
+                    if (isSourceSide && !IsGetterAccessible(prop, forgeAssembly))
                     {
                         if (isDeclaredType)
                         {
                             var loc = forgeMethod.Locations.FirstOrDefault();
                             if (loc != null)
-                                context.ReportDiagnostic(Diagnostic.Create(
+                                Report(context, Diagnostic.Create(
                                     ForgeDiagnostics.WriteOnlySourceMember, loc, type.Name, prop.Name));
                         }
                         continue;
@@ -1208,7 +1243,7 @@ public sealed class ForgeAnalyzer : DiagnosticAnalyzer
                     {
                         var loc103 = forgeMethod.Locations.FirstOrDefault();
                         if (loc103 != null)
-                            context.ReportDiagnostic(Diagnostic.Create(
+                            Report(context, Diagnostic.Create(
                                 ForgeDiagnostics.CustomMemberMapping, loc103, prop.Name, type.Name, mapName));
                     }
 
@@ -1217,7 +1252,7 @@ public sealed class ForgeAnalyzer : DiagnosticAnalyzer
                     {
                         var loc112 = prop.Locations.FirstOrDefault(l => l.IsInSource) ?? forgeMethod.Locations.FirstOrDefault();
                         if (loc112 != null)
-                            context.ReportDiagnostic(Diagnostic.Create(
+                            Report(context, Diagnostic.Create(
                                 ForgeDiagnostics.ForgeMapSelfReference, loc112, prop.Name, type.Name, mapName));
                     }
 
@@ -1229,7 +1264,7 @@ public sealed class ForgeAnalyzer : DiagnosticAnalyzer
                             var loc = forgeMethod.Locations.FirstOrDefault();
                             if (loc != null)
                             {
-                                context.ReportDiagnostic(Diagnostic.Create(
+                                Report(context, Diagnostic.Create(
                                     ForgeDiagnostics.DuplicateForgeMapTarget,
                                     loc,
                                     keyLower, prop.Name, type.Name));
@@ -1248,7 +1283,7 @@ public sealed class ForgeAnalyzer : DiagnosticAnalyzer
                     {
                         var loc = field.Locations.FirstOrDefault(l => l.IsInSource) ?? forgeMethod.Locations.FirstOrDefault();
                         if (loc != null)
-                            context.ReportDiagnostic(Diagnostic.Create(
+                            Report(context, Diagnostic.Create(
                                 ForgeDiagnostics.MemberBothIgnoredAndMapped, loc, field.Name, type.Name));
                     }
 
@@ -1259,7 +1294,7 @@ public sealed class ForgeAnalyzer : DiagnosticAnalyzer
                         {
                             var loc102 = forgeMethod.Locations.FirstOrDefault();
                             if (loc102 != null)
-                                context.ReportDiagnostic(Diagnostic.Create(
+                                Report(context, Diagnostic.Create(
                                     ForgeDiagnostics.MemberIgnored, loc102, field.Name, type.Name));
                         }
                         continue;
@@ -1272,7 +1307,7 @@ public sealed class ForgeAnalyzer : DiagnosticAnalyzer
                             var loc = forgeMethod.Locations.FirstOrDefault();
                             if (loc != null)
                             {
-                                context.ReportDiagnostic(Diagnostic.Create(
+                                Report(context, Diagnostic.Create(
                                     ForgeDiagnostics.FieldIgnored,
                                     loc,
                                     field.Name,
@@ -1288,7 +1323,7 @@ public sealed class ForgeAnalyzer : DiagnosticAnalyzer
                     {
                         var loc103 = forgeMethod.Locations.FirstOrDefault();
                         if (loc103 != null)
-                            context.ReportDiagnostic(Diagnostic.Create(
+                            Report(context, Diagnostic.Create(
                                 ForgeDiagnostics.CustomMemberMapping, loc103, field.Name, type.Name, mapName));
                     }
 
@@ -1297,7 +1332,7 @@ public sealed class ForgeAnalyzer : DiagnosticAnalyzer
                     {
                         var loc112 = field.Locations.FirstOrDefault(l => l.IsInSource) ?? forgeMethod.Locations.FirstOrDefault();
                         if (loc112 != null)
-                            context.ReportDiagnostic(Diagnostic.Create(
+                            Report(context, Diagnostic.Create(
                                 ForgeDiagnostics.ForgeMapSelfReference, loc112, field.Name, type.Name, mapName));
                     }
 
@@ -1309,7 +1344,7 @@ public sealed class ForgeAnalyzer : DiagnosticAnalyzer
                             var loc = forgeMethod.Locations.FirstOrDefault();
                             if (loc != null)
                             {
-                                context.ReportDiagnostic(Diagnostic.Create(
+                                Report(context, Diagnostic.Create(
                                     ForgeDiagnostics.DuplicateForgeMapTarget,
                                     loc,
                                     keyLower, field.Name, type.Name));
@@ -1327,16 +1362,11 @@ public sealed class ForgeAnalyzer : DiagnosticAnalyzer
         return result;
     }
 
-    // Generated code lives in the same assembly but is not a subclass of the source type,
-    // so private/protected/private-protected getters are all off-limits.
-    private static bool IsGetterAccessible(IPropertySymbol prop)
-    {
-        if (prop.GetMethod == null) return false;
-        var acc = prop.GetMethod.DeclaredAccessibility;
-        return acc == Accessibility.Public
-            || acc == Accessibility.Internal
-            || acc == Accessibility.ProtectedOrInternal;
-    }
+    // Generated code lives in the forge assembly but is not a subclass of the source type,
+    // so private/protected/private-protected getters (and internal getters from other assemblies)
+    // are all off-limits. Mirrors the generator's accessibility rules.
+    private static bool IsGetterAccessible(IPropertySymbol prop, IAssemblySymbol? forgeAssembly)
+        => ForgeMatching.IsReadableFromForge(prop, forgeAssembly);
 
     private static bool IsNullableValueType(ITypeSymbol type) =>
         type.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T;
@@ -1381,8 +1411,8 @@ public sealed class ForgeAnalyzer : DiagnosticAnalyzer
             .Any(m =>
                 m.GetAttributes().Any(a =>
                     IsForgeAttribute(a, "FreakyKit.Forge.ForgeConverterAttribute")) &&
-                m.Parameters[0].Type.ToDisplayString() == sourceType.ToDisplayString() &&
-                m.ReturnType.ToDisplayString() == destType.ToDisplayString());
+                TypeIdentity(m.Parameters[0].Type) == TypeIdentity(sourceType) &&
+                TypeIdentity(m.ReturnType) == TypeIdentity(destType));
     }
 
     private static bool IsCollectionType(ITypeSymbol type)
@@ -1413,65 +1443,32 @@ public sealed class ForgeAnalyzer : DiagnosticAnalyzer
         return false;
     }
 
-    private static bool IsReadOnlyDestMember(INamedTypeSymbol destType, string keyLower, bool isUpdate = false)
+    /// <summary>
+    /// True when the generated code cannot assign the destination member: no setter, a setter that is
+    /// not accessible from the forge class (e.g. <c>private set</c>), a readonly/const field, or an
+    /// init-only setter in an update method.
+    /// </summary>
+    private static bool IsReadOnlyDestMember(INamedTypeSymbol destType, string keyLower, bool isUpdate = false, IAssemblySymbol? forgeAssembly = null)
+        => ForgeMatching.IsReadOnlyMember(destType, keyLower, forgeAssembly)
+           // Init-only: read-only for update methods, writable for create methods (via object initializer)
+           || (isUpdate && ForgeMatching.IsInitOnlyMember(destType, keyLower, forgeAssembly));
+
+    /// <summary>
+    /// Whether the generator will map this destination member via flattening — the same shared resolver
+    /// the generator uses (<see cref="ForgeMatching.ResolveFlattening"/>), so FKF100/FKF043/FKF110 agree with
+    /// the generated code (deep paths, inherited properties, [ForgeIgnore], nullable annotations).
+    /// An ambiguous or depth-exceeded member isn't mapped; the generator reports FKF530/FKF532 for it.
+    /// </summary>
+    private static bool CanFlatten(INamedTypeSymbol sourceType, string destKeyLower, ITypeSymbol destMemberType,
+        IAssemblySymbol? forgeAssembly, out string? sourceNavKey)
     {
-        foreach (var member in destType.GetMembers())
-        {
-            if (member.IsStatic) continue;
-            if (member.DeclaredAccessibility == Accessibility.Private) continue;
-
-            if (member is IPropertySymbol prop && !prop.IsIndexer)
-            {
-                var mapName = GetForgeMapName(prop);
-                var effectiveKey = (mapName ?? prop.Name).ToLowerInvariant();
-                if (effectiveKey == keyLower)
-                {
-                    if (prop.SetMethod == null) return true;
-                    // Init-only: read-only for update methods, writable for create methods (via object initializer)
-                    if (prop.SetMethod.IsInitOnly) return isUpdate;
-                    return false;
-                }
-            }
-            else if (member is IFieldSymbol field)
-            {
-                var mapName = GetForgeMapName(field);
-                var effectiveKey = (mapName ?? field.Name).ToLowerInvariant();
-                if (effectiveKey == keyLower)
-                    return field.IsReadOnly || field.IsConst;
-            }
-        }
-        return false;
-    }
-
-    private static bool CanFlatten(INamedTypeSymbol sourceType, string destKeyLower, ITypeSymbol destMemberType, out string? sourceNavKey)
-    {
-        sourceNavKey = null;
-        foreach (var member in sourceType.GetMembers())
-        {
-            if (member.IsStatic || member.DeclaredAccessibility == Accessibility.Private) continue;
-            if (member is not IPropertySymbol prop || prop.IsIndexer) continue;
-
-            var prefixLower = prop.Name.ToLowerInvariant();
-            if (!destKeyLower.StartsWith(prefixLower) || destKeyLower.Length <= prefixLower.Length)
-                continue;
-
-            var remainder = destKeyLower.Substring(prefixLower.Length);
-            if (prop.Type is INamedTypeSymbol nestedType)
-            {
-                foreach (var nestedMember in nestedType.GetMembers())
-                {
-                    if (nestedMember.IsStatic || nestedMember.DeclaredAccessibility == Accessibility.Private) continue;
-                    if (nestedMember is IPropertySymbol nestedProp &&
-                        nestedProp.Name.ToLowerInvariant() == remainder &&
-                        nestedProp.Type.ToDisplayString() == destMemberType.ToDisplayString())
-                    {
-                        sourceNavKey = prefixLower;
-                        return true;
-                    }
-                }
-            }
-        }
-        return false;
+        var r = ForgeMatching.ResolveFlattening(sourceType, destKeyLower, destMemberType, sourceParamName: "source", forgeAssembly);
+        // The source member the path reads through, by its lookup key ([ForgeMap] name if renamed), so
+        // FKF101 doesn't report it as unused
+        sourceNavKey = r.Resolved && r.FirstSegmentProperty != null
+            ? (GetForgeMapName(r.FirstSegmentProperty) ?? r.FirstSegmentProperty.Name).ToLowerInvariant()
+            : null;
+        return r.Resolved;
     }
 
     private static bool NestedForgeExists(INamedTypeSymbol forgeClass, ITypeSymbol sourceType, ITypeSymbol destType)
@@ -1481,8 +1478,8 @@ public sealed class ForgeAnalyzer : DiagnosticAnalyzer
             .Where(m => m.IsStatic && m.IsPartialDefinition)
             .Any(m =>
                 m.Parameters.Length == 1 &&
-                m.Parameters[0].Type.ToDisplayString() == sourceType.ToDisplayString() &&
-                m.ReturnType.ToDisplayString() == destType.ToDisplayString());
+                TypeIdentity(m.Parameters[0].Type) == TypeIdentity(sourceType) &&
+                TypeIdentity(m.ReturnType) == TypeIdentity(destType));
     }
 
     private static bool TryImplicitConversion(
@@ -1573,22 +1570,31 @@ public sealed class ForgeAnalyzer : DiagnosticAnalyzer
         return false;
     }
 
-    private static bool IsMemberAccessibleFromStaticContext(ISymbol member, IAssemblySymbol? forgeAssembly)
+    /// <summary>
+    /// The declared name of the member behind a normalized lookup key (lowercased, [ForgeMap]-renamed),
+    /// for diagnostic messages. Falls back to the key if no member matches.
+    /// </summary>
+    private static string MemberDisplayName(INamedTypeSymbol type, string key)
     {
-        switch (member.DeclaredAccessibility)
+        for (var current = type; current != null; current = current.BaseType)
         {
-            case Accessibility.Public:
-                return true;
-            case Accessibility.Internal:
-            case Accessibility.ProtectedOrInternal:
-                return forgeAssembly == null || SymbolEqualityComparer.Default.Equals(member.ContainingAssembly, forgeAssembly);
-            case Accessibility.Private:
-            case Accessibility.Protected:
-            case Accessibility.ProtectedAndInternal:
-            default:
-                return false;
+            foreach (var member in current.GetMembers())
+            {
+                if (member.IsStatic || member is not (IPropertySymbol or IFieldSymbol) || member.IsImplicitlyDeclared)
+                    continue;
+                var effective = (GetForgeMapName(member) ?? member.Name).ToLowerInvariant();
+                if (effective == key)
+                    return member.Name;
+            }
         }
+        return key;
     }
+
+    /// <summary>Type key for matching (ignores nullable reference annotations), shared with the generator.</summary>
+    private static string TypeIdentity(ITypeSymbol type) => ForgeMatching.TypeIdentity(type);
+
+    private static bool IsMemberAccessibleFromStaticContext(ISymbol member, IAssemblySymbol? forgeAssembly)
+        => ForgeMatching.IsAccessibleFromForge(member, forgeAssembly);
 
     private static bool IsForgeAttribute(AttributeData a, string fqn)
         => a.AttributeClass?.ToDisplayString() == fqn;
@@ -1614,28 +1620,9 @@ public sealed class ForgeAnalyzer : DiagnosticAnalyzer
         => member.GetAttributes().Any(a =>
             IsForgeAttribute(a, "FreakyKit.Forge.ForgeIgnoreAttribute"));
 
-    private static bool ShouldIgnoreMember(ISymbol member, bool isSourceSide)
-    {
-        var attr = member.GetAttributes()
-            .FirstOrDefault(a => IsForgeAttribute(a, "FreakyKit.Forge.ForgeIgnoreAttribute"));
-        if (attr == null) return false;
+    private static bool ShouldIgnoreMember(ISymbol member, bool isSourceSide) => ForgeMatching.IsIgnored(member, isSourceSide);
 
-        var sideArg = attr.NamedArguments.FirstOrDefault(a => a.Key == "Side");
-        int side = sideArg.Key != null && sideArg.Value.Value is int sv ? sv : 0;
-
-        return side == 0
-            || (side == 1 && isSourceSide)
-            || (side == 2 && !isSourceSide);
-    }
-
-    private static string? GetForgeMapName(ISymbol member)
-    {
-        var attr = member.GetAttributes()
-            .FirstOrDefault(a => IsForgeAttribute(a, "FreakyKit.Forge.ForgeMapAttribute"));
-        if (attr != null && attr.ConstructorArguments.Length == 1 && attr.ConstructorArguments[0].Value is string name)
-            return name;
-        return null;
-    }
+    private static string? GetForgeMapName(ISymbol member) => ForgeMatching.GetForgeMapName(member);
 
     private static ForgeMode GetForgeMode(AttributeData attr)
     {

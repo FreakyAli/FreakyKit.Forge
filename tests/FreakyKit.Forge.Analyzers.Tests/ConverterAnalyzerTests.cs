@@ -26,7 +26,7 @@ public sealed class ConverterAnalyzerTests : AnalyzerTestBase
             }
             """;
 
-        AssertNotContainsDiagnostic(source, "FKF200");
+        AssertToolchainNotContainsDiagnostic(source, "FKF200");
     }
 
     [Fact]
@@ -48,6 +48,6 @@ public sealed class ConverterAnalyzerTests : AnalyzerTestBase
             }
             """;
 
-        AssertContainsDiagnostic(source, "FKF200");
+        AssertToolchainContainsDiagnostic(source, "FKF200");
     }
 }

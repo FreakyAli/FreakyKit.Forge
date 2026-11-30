@@ -87,7 +87,7 @@ Switching from another mapping library? These guides cover every pattern side by
 
 ## Installation
 
-For most projects, add two packages:
+Add the generator and the analyzer:
 
 ```xml
 <ItemGroup>
@@ -96,7 +96,11 @@ For most projects, add two packages:
 </ItemGroup>
 ```
 
-`Generator` writes your mapping bodies at compile time. `Analyzers` gives you 97 build-time diagnostics. Both automatically pull in the core `FreakyKit.Forge` attributes package — you never need to add it separately.
+`Generator` writes your mapping bodies at compile time and brings the core `FreakyKit.Forge` attributes with it. `Analyzers` adds build-time checks and code fixes; together they report 105 diagnostics.
+
+> **After 1.5.0:** `Generator` depends on `Analyzers`, so the first line is all you need. On 1.5.0 and earlier, keep both — several "this member was skipped" diagnostics (FKF100, FKF107, FKF300, …) come only from the analyzer.
+
+Prefer to start from a template? `dotnet new install FreakyKit.Forge.Templates`, then `dotnet new forge-mapper -n Person --source Person --destination PersonDto` (add `--update`, `--expression`, or `--collection` for those methods).
 
 See the [full installation guide](docs/installation.md) for lightweight setups, the optional conventions package, local development without NuGet, and custom Roslyn tooling.
 
@@ -139,11 +143,11 @@ For the complete Forge glossary with examples, see the [Key Terms section in att
 - **Before/after hooks** — run custom logic before or after mapping via partial methods
 - **Implicit and explicit modes** — control which methods get generated
 - **Strict mapping (drift detection)** — opt-in error-level diagnostics when source/destination types drift apart
-- **Rich diagnostics** — 97 diagnostics across 9 categories guide you at build time
+- **Rich diagnostics** — 105 diagnostics across 9 categories guide you at build time
 - **Circular forge detection** — detects and reports circular dependencies in nested forge methods at compile time
 - **Top-level collection projection** — declare a `List<Dest> ToList(List<Source> source)` method and the generator produces the LINQ projection automatically
 - **Top-level dictionary projection** — declare a `Dictionary<string, Dest> ToDict(Dictionary<string, Source> source)` method and the generator produces an efficient `foreach`-based conversion
-- **EF Core / IQueryable projection expressions** — add `GenerateExpression = true` and the generator emits a static `Expression<Func<TSource, TDest>>` property alongside the partial method, usable directly in `IQueryable.Select(...)`. Requires EF Core 8+. See [docs/projections.md](docs/projections.md).
+- **EF Core / IQueryable projection expressions** — add `GenerateExpression = true` and the generator emits a static `Expression<Func<TSource, TDest>>` property alongside the partial method, usable directly in `IQueryable.Select(...)`. Requires EF Core 8+. See [docs/projections.md](docs/projections.md) and the runnable [EF Core sample](samples/FreakyKit.Forge.Samples.EFCore).
 - **Reference semantics control** — same-type mutable collections are deep-copied by default (so the DTO owns an independent list/dictionary instance). Opt out with `[ForgeMethod(ShareReference = true)]` for hot paths, or override per-member with `[ForgeMap(ShareReference = ...)]`. See [Reference semantics](docs/attributes.md#reference-semantics-for-same-type-collections).
 - **Field support** — opt-in to include fields in member discovery
 - **Private method support** — opt-in to include private forge methods
@@ -218,9 +222,10 @@ The meaningful comparison is against reflection-based mappers — see [docs/benc
 | Package | Install? | Downloads | What it does |
 |---------|:--------:|:---------:|--------------|
 | [**FreakyKit.Forge.Generator**](https://www.nuget.org/packages/FreakyKit.Forge.Generator) | ✅ Always | ![NuGet Downloads](https://img.shields.io/nuget/dt/FreakyKit.Forge.Generator?style=flat-square) | Roslyn source generator — writes your mapping method bodies at compile time |
-| [**FreakyKit.Forge.Analyzers**](https://www.nuget.org/packages/FreakyKit.Forge.Analyzers) | ✅ Always | ![NuGet Downloads](https://img.shields.io/nuget/dt/FreakyKit.Forge.Analyzers?style=flat-square) | Roslyn analyzer — 87 build-time diagnostics to catch mistakes before you run |
-| [**FreakyKit.Forge**](https://www.nuget.org/packages/FreakyKit.Forge) | ⛔ Never directly | ![NuGet Downloads](https://img.shields.io/nuget/dt/FreakyKit.Forge?style=flat-square) | Core attributes and enums — pulled in automatically by Generator and Analyzers |
+| [**FreakyKit.Forge.Analyzers**](https://www.nuget.org/packages/FreakyKit.Forge.Analyzers) | ✅ Included | ![NuGet Downloads](https://img.shields.io/nuget/dt/FreakyKit.Forge.Analyzers?style=flat-square) | Roslyn analyzer + code fixes — build-time checks. Add it yourself on 1.5.0 and earlier; comes with Generator after 1.5.0 |
+| [**FreakyKit.Forge**](https://www.nuget.org/packages/FreakyKit.Forge) | ⛔ Never directly | ![NuGet Downloads](https://img.shields.io/nuget/dt/FreakyKit.Forge?style=flat-square) | Core attributes and enums — pulled in automatically by Generator |
 | [**FreakyKit.Forge.Conventions**](https://www.nuget.org/packages/FreakyKit.Forge.Conventions) | 🔧 Optional | ![NuGet Downloads](https://img.shields.io/nuget/dt/FreakyKit.Forge.Conventions?style=flat-square) | Naming helpers — `ForgeConventions.ForgeClassName("Person")` → `"PersonForges"` |
+| [**FreakyKit.Forge.Templates**](https://www.nuget.org/packages/FreakyKit.Forge.Templates) | 🔧 Optional | ![NuGet Downloads](https://img.shields.io/nuget/dt/FreakyKit.Forge.Templates?style=flat-square) | `dotnet new forge-mapper` — scaffolds a `[Forge]` mapper class |
 | [**FreakyKit.Forge.Diagnostics**](https://www.nuget.org/packages/FreakyKit.Forge.Diagnostics) | 🔧 Advanced | ![NuGet Downloads](https://img.shields.io/nuget/dt/FreakyKit.Forge.Diagnostics?style=flat-square) | Shared diagnostic descriptors — only if you're building custom Roslyn tooling on top of Forge |
 
 ## How It Works
@@ -228,7 +233,7 @@ The meaningful comparison is against reflection-based mappers — see [docs/benc
 1. Mark a `static partial class` with `[Forge]`
 2. Declare `static partial` methods that take a source type and return a destination type
 3. The source generator matches members by name (case-insensitive) and generates the mapping body
-4. The analyzer validates your declarations and reports warnings/errors at build time
+4. The generator and the bundled analyzer report warnings/errors at build time — each diagnostic comes from exactly one of them, so you never see duplicates
 
 ## Forge Method Shape
 
@@ -598,6 +603,13 @@ public static partial class PersonForges
 
     // Called after mapping assignments, before return
     static partial void OnAfterToDto(Person source, PersonDto result);
+
+    // Implement the hooks you declared (here or in another part of the class).
+    // A declared hook with no implementation is simply not called.
+    static partial void OnAfterToDto(Person source, PersonDto result)
+    {
+        // e.g. set computed values or log — runs after the generated assignments
+    }
 }
 ```
 
@@ -730,6 +742,7 @@ See [docs/diagnostics.md](docs/diagnostics.md) for the full diagnostics referenc
 | FKF010 | Warning | Private forge method ignored |
 | FKF011 | Info | Private visibility enabled |
 | FKF020 | Error | Forge method declares a body |
+| FKF021 | Warning | `[ForgeMethod]` on a method with an invalid shape |
 | FKF030 | Error | Forge method name overloaded |
 | FKF040 | Info | Update mode activated |
 | FKF041 | Error | Update destination has no settable members |
@@ -744,16 +757,18 @@ See [docs/diagnostics.md](docs/diagnostics.md) for the full diagnostics referenc
 | FKF104 | Error | ForgeMap target not found |
 | FKF105 | Warning | Duplicate ForgeMap target |
 | FKF106 | Info | Flattened mapping applied |
-| FKF107 | Info | Read-only destination member skipped |
-| FKF108 | Info | Write-only source member skipped |
+| FKF107 | Info | Read-only destination member skipped (no setter, or `private set`) |
+| FKF108 | Info | Source member skipped (no getter, or inaccessible getter) |
 | FKF109 | Warning | Member both ignored and explicitly mapped |
 | FKF110 | Error | Strict: destination member missing source |
 | FKF111 | Error | Strict: source member unused |
 | FKF112 | Warning | ForgeMap target is the member's own name |
+| FKF113 | Info | Member not accessible to generated code (private/protected) |
 | FKF200 | Error | Incompatible member types |
 | FKF201 | Warning | Nullable value type to non-nullable mapping |
 | FKF202 | Info | Nullable mapping applied |
 | FKF203 | Warning | Lossy implicit conversion |
+| FKF204 | Error | Unsupported source/destination type (e.g. array ↔ object) |
 | FKF210 | Info | Enum cast mapping |
 | FKF211 | Info | Enum name-based mapping |
 | FKF212 | Warning | Enum member missing in destination |
@@ -782,6 +797,7 @@ See [docs/diagnostics.md](docs/diagnostics.md) for the full diagnostics referenc
 | FKF507 | Error | Circular nested forge in expression property |
 | FKF508 | Warning | Deep nested-forge inlining (>4 levels) |
 | FKF509 | Error | Expression nesting depth limit exceeded (≥7 levels) |
+| FKF514 | Warning | `GenerateExpression` set but no expression property generated |
 | FKF510 | Error | Condition method not found |
 | FKF511 | Error | Condition method has invalid signature |
 | FKF512 | Error | Condition method not accessible |
@@ -793,9 +809,9 @@ See [docs/diagnostics.md](docs/diagnostics.md) for the full diagnostics referenc
 | FKF524 | Error | `[ForgeUses]` requires `[Forge]` on the same class |
 | FKF525 | Error | `[ForgeMethod]` used without `[Forge]` class |
 | FKF526 | Error | `[ForgeConverter]` used without `[Forge]` class |
-| FKF527 | Warning | `[ForgeMap]` on source-type member |
-| FKF528 | Warning | `[ForgeIgnore]` on source-type member |
-| FKF530 | Error | Ambiguous flattening auto-resolved |
+| FKF527 | Warning | `[ForgeMap]` has no effect (type not mapped by any forge method) |
+| FKF528 | Warning | `[ForgeIgnore]` has no effect (type not mapped, or `Side` never used) |
+| FKF530 | Error | Ambiguous flattening (more than one source path resolves) |
 | FKF531 | Info | Deep flattening detected |
 | FKF532 | Error | Flattening nesting depth limit exceeded |
 | FKF533 | Error | Included profile forge class not found |
@@ -808,9 +824,12 @@ See [docs/diagnostics.md](docs/diagnostics.md) for the full diagnostics referenc
 | FKF540 | Info | Inherited assignment skipped — constructor provides member |
 | FKF541 | Info | Inherited init-only assignment skipped in update method |
 | FKF542 | Info | Inherited assignment deduplicated (diamond include) |
+| FKF543 | Warning | Included profile method has errors — nothing inherited from it |
+| FKF544 | Warning | Flattened path matches by name but types differ |
 | FKF700 | Error | Dictionary key type not string |
 | FKF701 | Error | Unsupported dictionary value type |
 | FKF702 | Error | `ReturnNull` policy on non-nullable type |
+| FKF703 | Warning | Dictionary destination member can't be set (get-only or init-only) |
 | FKF800 | Error | Polymorphic mapping method not found |
 | FKF801 | Error | Polymorphic return type not assignable |
 | FKF802 | Error | Polymorphic source type not assignable |
@@ -819,6 +838,7 @@ See [docs/diagnostics.md](docs/diagnostics.md) for the full diagnostics referenc
 | FKF805 | Error | `GenerateExpression` on polymorphic method |
 | FKF806 | Error | Duplicate polymorphic source type |
 | FKF807 | Error | `[ForgePolymorphic]` without `[Forge]` class |
+| FKF808 | Error | Invalid `[ForgePolymorphic]` arguments |
 
 ## Project Structure
 
@@ -830,11 +850,16 @@ src/
   FreakyKit.Forge.CodeFixes/    # Code fix providers (packed into Analyzers NuGet)
   FreakyKit.Forge.Diagnostics/  # Shared diagnostic descriptors (NuGet: FreakyKit.Forge.Diagnostics)
   FreakyKit.Forge.Conventions/  # Optional naming conventions (NuGet: FreakyKit.Forge.Conventions)
+  FreakyKit.Forge.Templates/    # `dotnet new forge-mapper` template (NuGet: FreakyKit.Forge.Templates)
+  Shared/                       # Matching rules compiled into both the generator and the analyzer
 tests/
-  FreakyKit.Forge.Analyzers.Tests/   # 190 tests
-  FreakyKit.Forge.Generator.Tests/   # 407 tests
-  FreakyKit.Forge.Integration.Tests/ # 51 tests
-  FreakyKit.Forge.EFCore.Tests/      # 8 tests — projection expressions verified against real EF Core 8 + Sqlite
+  FreakyKit.Forge.Analyzers.Tests/   # 205 tests
+  FreakyKit.Forge.Generator.Tests/   # 513 tests
+  FreakyKit.Forge.Integration.Tests/ # 113 tests — incl. Runtime/: generated mappers compiled, loaded, and executed
+  FreakyKit.Forge.EFCore.Tests/      # 9 tests — projection expressions verified against real EF Core 8 + Sqlite
+samples/
+  FreakyKit.Forge.Samples/           # console samples for each feature
+  FreakyKit.Forge.Samples.EFCore/    # ASP.NET Core + EF Core 8 API using projection expressions end to end
 ```
 
 ## Changelog
@@ -843,7 +868,7 @@ See [CHANGELOG.md](CHANGELOG.md) for a complete history of releases and what cha
 
 ## Roadmap
 
-Features planned for future versions — production-grade real-world benchmarks, reverse mapping, computed properties, generic forge methods, and more. See [docs/future-plans.md](docs/future-plans.md) for the full breakdown with design notes.
+Next up: generic forge methods (one declaration for wrapper types like `ApiResponse<T>` — closed instantiations such as `ApiResponse<Person>` already work today) and moving the remaining member-matching rules into the code shared by the generator and analyzer. See [docs/future-plans.md](docs/future-plans.md) for the details.
 
 ## Troubleshooting
 
@@ -858,14 +883,14 @@ Features planned for future versions — production-grade real-world benchmarks,
   - **Create**: non-void return, 1 parameter → `public static partial Dest ToDto(Source source)`
   - **Update**: void return, 2 parameters → `public static partial void Update(Source source, Dest dest)`
 - Rebuild solution (generator is incremental; clean rebuild if stuck: `dotnet clean && dotnet build`)
-- Verify both Generator and Analyzers NuGet packages are installed
+- Verify `FreakyKit.Forge.Generator` is installed (on 1.5.0 and earlier, also `FreakyKit.Forge.Analyzers`)
 
 ### Analyzer Diagnostics Not Appearing
 
 **Problem**: Expected warnings/errors not shown at compile time.
 
 **Solutions**:
-- Ensure `FreakyKit.Forge.Analyzers` NuGet package is installed
+- The analyzer ships with `FreakyKit.Forge.Generator`; on 1.5.0 and earlier, install `FreakyKit.Forge.Analyzers` separately
 - Rebuild solution to re-run analyzer
 - Check error list window (not just build output)
 - Verify diagnostic codes in [docs/diagnostics.md](docs/diagnostics.md)

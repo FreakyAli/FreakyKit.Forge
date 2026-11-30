@@ -1142,4 +1142,80 @@ public sealed class ForgeIncludesTests : GeneratorTestBase
         Assert.NotNull(personOutput);
         Assert.Contains("__result.Name = source.Name", personOutput);
     }
+
+
+    // ─── FKF543: included profile method failed extraction ──────────────────
+
+    [Fact]
+    public void FKF543_ProfileMethodWithErrors_EmitsWarningOnConsumer()
+    {
+        const string source = """
+            using FreakyKit.Forge;
+            namespace TestNs
+            {
+                public class BaseEntity { public int Id { get; set; } }
+                public abstract class BaseDto { public int Id { get; set; } }
+
+                public class Person : BaseEntity { public string Name { get; set; } }
+                public class PersonDto : BaseDto { public string Name { get; set; } }
+
+                [Forge]
+                public static partial class BaseForges
+                {
+                    // Abstract destination has no viable constructor (FKF502) — the profile produces no mapping
+                    public static partial BaseDto ToBaseDto(BaseEntity source);
+                }
+
+                [Forge]
+                [ForgeIncludes(typeof(BaseForges))]
+                public static partial class PersonForges
+                {
+                    public static partial PersonDto ToDto(Person source);
+                }
+            }
+            """;
+
+        var result = RunGenerator(source);
+
+        // The profile's own error is still reported
+        Assert.Contains(result.Diagnostics, d => d.Id == "FKF502");
+
+        var diag = Assert.Single(result.Diagnostics, d => d.Id == "FKF543");
+        Assert.Equal(Microsoft.CodeAnalysis.DiagnosticSeverity.Warning, diag.Severity);
+        Assert.Contains("'ToBaseDto'", diag.GetMessage());
+        Assert.Contains("TestNs.BaseForges", diag.GetMessage());
+    }
+
+    [Fact]
+    public void FKF543_NotEmitted_WhenProfileMethodIsValid()
+    {
+        const string source = """
+            using FreakyKit.Forge;
+            namespace TestNs
+            {
+                public class BaseEntity { public int Id { get; set; } }
+                public class BaseDto { public int Id { get; set; } }
+
+                public class Person : BaseEntity { public string Name { get; set; } }
+                public class PersonDto : BaseDto { public string Name { get; set; } }
+
+                [Forge]
+                public static partial class BaseForges
+                {
+                    public static partial BaseDto ToBaseDto(BaseEntity source);
+                }
+
+                [Forge]
+                [ForgeIncludes(typeof(BaseForges))]
+                public static partial class PersonForges
+                {
+                    public static partial PersonDto ToDto(Person source);
+                }
+            }
+            """;
+
+        var result = RunGenerator(source);
+        AssertNoErrors(result);
+        Assert.DoesNotContain(result.Diagnostics, d => d.Id == "FKF543");
+    }
 }

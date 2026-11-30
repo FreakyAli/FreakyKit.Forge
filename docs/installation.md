@@ -2,7 +2,7 @@
 
 ## The short version
 
-Add two packages and you're done:
+Add the generator and the analyzer:
 
 ```xml
 <ItemGroup>
@@ -11,7 +11,9 @@ Add two packages and you're done:
 </ItemGroup>
 ```
 
-`Generator` writes your mapping method bodies at compile time. `Analyzers` gives you 77 build-time diagnostics. Both automatically pull in `FreakyKit.Forge` (core attributes) as a transitive dependency — you never need to add it separately.
+`Generator` writes your mapping method bodies at compile time and depends on `FreakyKit.Forge` (core attributes). `Analyzers` adds build-time checks and code fixes. Between them they report 105 diagnostics: the generator reports the ones about code it generates or skips, the analyzer the rest.
+
+> **After 1.5.0:** `Generator` depends on `FreakyKit.Forge.Analyzers`, so NuGet brings it in and the `Generator` line is all you need. Listing `Analyzers` as well stays harmless; the analyzer is loaded once. On 1.5.0 and earlier, keep both lines, or diagnostics that only the analyzer reports (FKF002, FKF010, FKF100, FKF107, FKF300, …) won't appear.
 
 ---
 
@@ -20,35 +22,55 @@ Add two packages and you're done:
 | Package | When to install |
 |---------|----------------|
 | `FreakyKit.Forge.Generator` | Always — this is what generates the code |
-| `FreakyKit.Forge.Analyzers` | Always — this is what tells you when something's wrong at build time |
-| `FreakyKit.Forge` | Never directly — it comes for free via Generator and Analyzers |
+| `FreakyKit.Forge.Analyzers` | On 1.5.0 and earlier, always. After 1.5.0 it comes with Generator |
+| `FreakyKit.Forge` | Never directly — it comes for free via Generator |
 | `FreakyKit.Forge.Conventions` | Only if you want naming convention helpers (see below) |
 | `FreakyKit.Forge.Diagnostics` | Only if you're building your own Roslyn analyzers or tools on top of Forge |
+| `FreakyKit.Forge.Templates` | Optional — `dotnet new install` it for the `forge-mapper` template (see below) |
 
 ---
 
 ## Dependency graph
 
 ```
-FreakyKit.Forge.Generator  ──┐
-                              ├──▶  FreakyKit.Forge          (core attributes)
-FreakyKit.Forge.Analyzers  ──┤
-                              └──▶  FreakyKit.Forge.Diagnostics  (diagnostic descriptors)
+FreakyKit.Forge.Generator  ──▶  FreakyKit.Forge.Analyzers   (analyzer + code fixes)
+          │                               │
+          └───────────────┬───────────────┘
+                          ▼
+                   FreakyKit.Forge             (core attributes)
 ```
 
-Both `Generator` and `Analyzers` reference `FreakyKit.Forge` and `FreakyKit.Forge.Diagnostics` directly. NuGet restores them as transitive dependencies. You never reference them in your project file.
+`FreakyKit.Forge.Diagnostics` (the shared descriptors) is bundled inside both the Generator and Analyzers packages rather than being a NuGet dependency. NuGet restores everything else transitively — you only reference `FreakyKit.Forge.Generator`.
 
 ---
 
-## Generator only (no diagnostics)
+## Turning diagnostics down
 
-If you want the mapping implementations but don't need build-time validation:
+The analyzer comes with the generator. To quiet a specific diagnostic, set its severity in `.editorconfig` rather than removing the package:
 
-```xml
-<PackageReference Include="FreakyKit.Forge.Generator" Version="1.5.0" />
+```ini
+[*.cs]
+dotnet_diagnostic.FKF101.severity = none
 ```
 
-You'll still get compile errors for invalid C# in the generated output, but you won't see Forge-specific guidance like "destination member has no source match" (FKF100) or "nested forging disabled" (FKF300).
+---
+
+## Optional: scaffold mappers with `dotnet new`
+
+```bash
+dotnet new install FreakyKit.Forge.Templates
+dotnet new forge-mapper -n Person --source Person --destination PersonDto
+```
+
+Creates `PersonForges.cs` — a `[Forge]` class with `ToPersonDto(Person source)` in your project's root namespace. `--source` and `--destination` may be namespace-qualified (`--destination Contracts.PersonDto`): the type is written as given and method names use the last segment (`ToPersonDto`). Options:
+
+| Option | Adds |
+|---|---|
+| `--update` | `UpdatePersonDto(Person source, PersonDto destination)` — copies onto an existing object |
+| `--expression` | `GenerateExpression = true`, so you also get `ToPersonDtoExpression` for `IQueryable.Select` |
+| `--collection` | `ToPersonDtoList(List<Person> source)` |
+
+The template only writes the declarations; `FreakyKit.Forge.Generator` still needs to be referenced by the project. The namespace comes from the project's `RootNamespace`; in a project that has never been built or restored, `dotnet new` can't evaluate it and falls back to `MyApp` — build once (or pass `--project <path.csproj>`) and run it again.
 
 ---
 
@@ -71,7 +93,7 @@ This package has no dependency on `Generator` or `Analyzers` — it's a standalo
 
 ## Advanced: custom Roslyn tooling
 
-Install `FreakyKit.Forge.Diagnostics` directly only if you're writing your own Roslyn analyzer or source generator that needs to reference Forge's diagnostic IDs (FKF001–FKF702):
+Install `FreakyKit.Forge.Diagnostics` directly only if you're writing your own Roslyn analyzer or source generator that needs to reference Forge's diagnostic IDs (FKF001–FKF808):
 
 ```xml
 <PackageReference Include="FreakyKit.Forge.Diagnostics" Version="1.5.0" />

@@ -31,12 +31,12 @@ public sealed class ConstructionTests : AnalyzerTestBase
                 }
             }
             """;
-        AssertContainsDiagnostic(source, "FKF500");
+        AssertToolchainContainsDiagnostic(source, "FKF500");
     }
 
     [Fact]
     public void FKF500_SingleViableConstructor_NoError() =>
-        AssertNotContainsDiagnostic("""
+        AssertToolchainNotContainsDiagnostic("""
             using FreakyKit.Forge;
             namespace TestNs
             {
@@ -77,12 +77,12 @@ public sealed class ConstructionTests : AnalyzerTestBase
                 }
             }
             """;
-        AssertContainsDiagnostic(source, "FKF501");
+        AssertToolchainContainsDiagnostic(source, "FKF501");
     }
 
     [Fact]
     public void FKF501_AllConstructorParamsSatisfied_NoError() =>
-        AssertNotContainsDiagnostic("""
+        AssertToolchainNotContainsDiagnostic("""
             using FreakyKit.Forge;
             namespace TestNs
             {
@@ -123,12 +123,12 @@ public sealed class ConstructionTests : AnalyzerTestBase
                 }
             }
             """;
-        AssertContainsDiagnostic(source, "FKF502");
+        AssertToolchainContainsDiagnostic(source, "FKF502");
     }
 
     [Fact]
     public void FKF502_ParameterlessConstructorExists_NoError() =>
-        AssertNotContainsDiagnostic("""
+        AssertToolchainNotContainsDiagnostic("""
             using FreakyKit.Forge;
             namespace TestNs
             {
@@ -166,6 +166,6 @@ public sealed class ConstructionTests : AnalyzerTestBase
                 }
             }
             """;
-        AssertContainsDiagnostic(source, "FKF502");
+        AssertToolchainContainsDiagnostic(source, "FKF502");
     }
 }

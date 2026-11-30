@@ -52,7 +52,28 @@ public abstract class AnalyzerTestBase
         var compilationWithAnalyzers = compilation.WithAnalyzers(
             ImmutableArray.Create<DiagnosticAnalyzer>(analyzer));
 
-        return compilationWithAnalyzers.GetAnalyzerDiagnosticsAsync(CancellationToken.None).Result;
+        var diagnostics = compilationWithAnalyzers.GetAnalyzerDiagnosticsAsync(CancellationToken.None).Result;
+
+        // Every analyzer test doubles as a single-ownership check against the generator.
+        AssertNoOverlap(diagnostics, RunGenerator(compilation));
+        return diagnostics;
+    }
+
+    private static ImmutableArray<Diagnostic> RunGenerator(Compilation compilation)
+    {
+        CSharpGeneratorDriver
+            .Create(new FreakyKit.Forge.Generator.ForgeGenerator().AsSourceGenerator())
+            .RunGeneratorsAndUpdateCompilation(compilation, out _, out var generatorDiagnostics);
+        return generatorDiagnostics;
+    }
+
+    private static void AssertNoOverlap(IEnumerable<Diagnostic> analyzerDiagnostics, IEnumerable<Diagnostic> generatorDiagnostics)
+    {
+        var overlap = analyzerDiagnostics.Where(d => d.Id.StartsWith("FKF")).Select(d => d.Id)
+            .Intersect(generatorDiagnostics.Where(d => d.Id.StartsWith("FKF")).Select(d => d.Id))
+            .ToList();
+        Assert.True(overlap.Count == 0,
+            $"Diagnostic(s) reported by both the analyzer and the generator (users would see them twice): {string.Join(", ", overlap)}");
     }
 
     protected static void AssertNoDiagnostics(string source)
@@ -72,15 +93,69 @@ public abstract class AnalyzerTestBase
         Assert.Equal(sorted, actualIds);
     }
 
-    protected static void AssertContainsDiagnostic(string source, string id) =>
-        Assert.Contains(GetAnalyzerDiagnostics(source), d => d.Id == id);
+    /// <summary>
+    /// The analyzer-only helpers can't see generator-owned IDs (the analyzer never reports them), so an
+    /// assertion about one would always pass or always fail. Use the <c>AssertToolchain*</c> helpers.
+    /// </summary>
+    private static void RequireAnalyzerOwned(string id) =>
+        Assert.False(ForgeAnalyzer.GeneratorOwnedIds.Contains(id),
+            $"{id} is generator-owned; the analyzer never reports it. Use the AssertToolchain* helpers.");
 
-    protected static void AssertNotContainsDiagnostic(string source, string id) =>
+    protected static void AssertContainsDiagnostic(string source, string id)
+    {
+        RequireAnalyzerOwned(id);
+        Assert.Contains(GetAnalyzerDiagnostics(source), d => d.Id == id);
+    }
+
+    protected static void AssertNotContainsDiagnostic(string source, string id)
+    {
+        RequireAnalyzerOwned(id);
         Assert.DoesNotContain(GetAnalyzerDiagnostics(source), d => d.Id == id);
+    }
 
     protected static void AssertDiagnosticSeverity(string source, string id, DiagnosticSeverity expected)
     {
+        RequireAnalyzerOwned(id);
         var diag = GetAnalyzerDiagnostics(source).FirstOrDefault(d => d.Id == id);
+        Assert.NotNull(diag);
+        Assert.Equal(expected, diag!.Severity);
+    }
+
+    /// <summary>
+    /// Diagnostics a user's build actually shows: the analyzer's plus the source generator's.
+    /// Use this for diagnostics owned by the generator (see <c>ForgeAnalyzer.GeneratorOwnedIds</c>).
+    /// Also enforces single ownership: the same diagnostic ID must never come from both sides,
+    /// or users would see it twice.
+    /// </summary>
+    protected static ImmutableArray<Diagnostic> GetToolchainDiagnostics(string source)
+    {
+        var syntaxTree = CSharpSyntaxTree.ParseText(source);
+        var compilation = CSharpCompilation.Create(
+            assemblyName: "AnalyzerTestAssembly",
+            syntaxTrees: new[] { syntaxTree },
+            references: BaseReferences,
+            options: new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+
+        var analyzerDiagnostics = compilation
+            .WithAnalyzers(ImmutableArray.Create<DiagnosticAnalyzer>(new ForgeAnalyzer()))
+            .GetAnalyzerDiagnosticsAsync(CancellationToken.None).Result
+            .Where(d => d.Id.StartsWith("FKF"))
+            .ToList();
+
+        var generatorFkf = RunGenerator(compilation).Where(d => d.Id.StartsWith("FKF")).ToList();
+        AssertNoOverlap(analyzerDiagnostics, generatorFkf);
+        return analyzerDiagnostics.Concat(generatorFkf).ToImmutableArray();
+    }
+
+    protected static void AssertToolchainContainsDiagnostic(string source, string id) =>
+        Assert.Contains(GetToolchainDiagnostics(source), d => d.Id == id);
+
+    protected static void AssertToolchainNotContainsDiagnostic(string source, string id) =>
+        Assert.DoesNotContain(GetToolchainDiagnostics(source), d => d.Id == id);
+
+    protected static void AssertToolchainDiagnosticSeverity(string source, string id, DiagnosticSeverity expected)
+    {
+        var diag = GetToolchainDiagnostics(source).FirstOrDefault(d => d.Id == id);
         Assert.NotNull(diag);
         Assert.Equal(expected, diag!.Severity);
     }

@@ -23,8 +23,8 @@ public sealed class NullableHandlingTests : AnalyzerTestBase
             }
             """;
 
-        AssertNotContainsDiagnostic(source, "FKF200");
-        AssertContainsDiagnostic(source, "FKF201");
+        AssertToolchainNotContainsDiagnostic(source, "FKF200");
+        AssertToolchainContainsDiagnostic(source, "FKF201");
     }
 
     [Fact]
@@ -45,7 +45,7 @@ public sealed class NullableHandlingTests : AnalyzerTestBase
             }
             """;
 
-        AssertNotContainsDiagnostic(source, "FKF200");
+        AssertToolchainNotContainsDiagnostic(source, "FKF200");
     }
 
     [Fact]
@@ -66,7 +66,7 @@ public sealed class NullableHandlingTests : AnalyzerTestBase
             }
             """;
 
-        AssertContainsDiagnostic(source, "FKF200");
+        AssertToolchainContainsDiagnostic(source, "FKF200");
     }
 
     [Fact]
@@ -92,7 +92,7 @@ public sealed class NullableHandlingTests : AnalyzerTestBase
             """;
 
         // Nullable<int> should satisfy int constructor param
-        AssertNotContainsDiagnostic(source, "FKF501");
-        AssertNotContainsDiagnostic(source, "FKF502");
+        AssertToolchainNotContainsDiagnostic(source, "FKF501");
+        AssertToolchainNotContainsDiagnostic(source, "FKF502");
     }
 }

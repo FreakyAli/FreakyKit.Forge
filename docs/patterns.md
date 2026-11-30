@@ -2,6 +2,8 @@
 
 Copy-paste recipes for the most frequent Forge use cases. Each pattern is self-contained — paste it into your project and adapt the type names.
 
+Every recipe here is compiled, run, and checked against its expected output by `tests/FreakyKit.Forge.Integration.Tests/Runtime/PatternRuntimeTests.cs`. For recipe 10, that test compiles the expression and compares it with the imperative method; translation to SQL through EF Core is covered by `tests/FreakyKit.Forge.EFCore.Tests`. If you change a recipe, change its test too.
+
 > **Migrating from another library?** See the dedicated migration guides: [AutoMapper](migrate-from-automapper.md) · [Mapperly](migrate-from-mapperly.md) · [Mapster](migrate-from-mapster.md) · [Facet](migrate-from-facet.md)
 
 ---
@@ -92,6 +94,8 @@ public static partial class FlatForges
 //   __result.AddressCity = source.Address?.City;
 //   __result.AddressZip = source.Address?.Zip;
 ```
+
+Flattening requires the nested property type to match the destination type exactly. A name match with a different type (e.g. `Address.Zip` is `int`, `AddressZip` is `string`) is left unmapped and reported as FKF544.
 
 ---
 
@@ -204,7 +208,7 @@ public static partial class MyForges
     public static partial Dest ToDto(Source source);
 
     [ForgeConverter]
-    public static string DateToString(DateTime value) => value.ToString("yyyy-MM-dd");
+    public static string DateToString(DateTime value) => value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 }
 // Generates: __result.Birthday = DateToString(source.Birthday);
 ```
@@ -230,6 +234,8 @@ var dtos = await dbContext.People
     .ToListAsync();
 ```
 
+Nested forge methods are inlined into the expression, so keep them in the same forge class — a nested method from a `[ForgeUses]` class can't be inlined, and that member is left out of the projection (FKF506). Members dropped inside an inlined nested method are reported with their full path, e.g. `Address.Zip`.
+
 ---
 
 ## 11. Before/After Hooks
@@ -242,6 +248,11 @@ public static partial class AuditForges
 {
     public static partial AuditDto ToDto(AuditEntry source);
 
+    // Declare the hooks (C# requires a declaration for every partial method)...
+    static partial void OnBeforeToDto(AuditEntry source);
+    static partial void OnAfterToDto(AuditEntry source, AuditDto result);
+
+    // ...then implement them (here, or in another part of the same partial class)
     static partial void OnBeforeToDto(AuditEntry source)
     {
         // Validate or log before mapping
@@ -434,7 +445,10 @@ public static partial class SelectiveForges
     [ForgeMethod]
     public static partial PersonDto ToDto(Person source);      // forged
 
-    public static partial PersonSummary ToSummary(Person source); // ignored (FKF002 warning)
+    // Not marked: ignored by Forge (FKF002 warning), so you write its body yourself.
+    // A public partial method without a body doesn't compile (CS8795).
+    public static partial PersonSummary ToSummary(Person source);
+    public static partial PersonSummary ToSummary(Person source) => new() { Name = source.Name };
 }
 ```
 
@@ -516,6 +530,8 @@ public static partial class PersonForges
     // Adds Name mapping locally
 }
 ```
+
+The included method must be generatable on its own. If it has errors (for example, `BaseDto` is abstract and has no viable constructor), nothing is inherited from it and the consuming method gets FKF543.
 
 Combine with `[ForgeUses]` for both inheritance and cross-class nested forging:
 

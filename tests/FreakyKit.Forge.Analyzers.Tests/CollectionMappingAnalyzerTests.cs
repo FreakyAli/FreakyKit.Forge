@@ -23,7 +23,7 @@ public sealed class CollectionMappingAnalyzerTests : AnalyzerTestBase
             }
             """;
 
-        AssertNotContainsDiagnostic(source, "FKF200");
+        AssertToolchainNotContainsDiagnostic(source, "FKF200");
     }
 
     [Fact]
@@ -45,6 +45,6 @@ public sealed class CollectionMappingAnalyzerTests : AnalyzerTestBase
             }
             """;
 
-        AssertNotContainsDiagnostic(source, "FKF200");
+        AssertToolchainNotContainsDiagnostic(source, "FKF200");
     }
 }

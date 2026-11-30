@@ -28,7 +28,7 @@ public sealed class MethodShapeTests : AnalyzerTestBase
                 }
             }
             """;
-        AssertContainsDiagnostic(source, "FKF020");
+        AssertToolchainContainsDiagnostic(source, "FKF020");
     }
 
     [Fact]
@@ -47,7 +47,7 @@ public sealed class MethodShapeTests : AnalyzerTestBase
                 }
             }
             """;
-        AssertContainsDiagnostic(source, "FKF020");
+        AssertToolchainContainsDiagnostic(source, "FKF020");
     }
 
     [Fact]
@@ -86,12 +86,12 @@ public sealed class MethodShapeTests : AnalyzerTestBase
                 }
             }
             """;
-        AssertContainsDiagnostic(source, "FKF030");
+        AssertToolchainContainsDiagnostic(source, "FKF030");
     }
 
     [Fact]
     public void FKF030_UniqueForgeNames_NoError() =>
-        AssertNotContainsDiagnostic("""
+        AssertToolchainNotContainsDiagnostic("""
             using FreakyKit.Forge;
             namespace TestNs
             {
@@ -107,4 +107,46 @@ public sealed class MethodShapeTests : AnalyzerTestBase
                 }
             }
             """, "FKF030");
+
+    [Fact]
+    public void FKF020_NotEmitted_ForHookImplementationWithoutDeclaration()
+    {
+        // A bodied OnAfter hook with no declaration is CS0759, not a "forge method with a body".
+        const string source = """
+            using FreakyKit.Forge;
+            namespace TestNs
+            {
+                public class Source { public string Name { get; set; } = ""; }
+                public class Dest   { public string Name { get; set; } = ""; }
+                [Forge]
+                public static partial class MyForges
+                {
+                    public static partial Dest ToDest(Source source);
+                    static partial void OnAfterToDest(Source source, Dest result) { }
+                }
+            }
+            """;
+        AssertNotContainsDiagnostic(source, "FKF020");
+    }
+
+    [Fact]
+    public void FKF020_NotEmitted_ForDeclaredAndImplementedHooks()
+    {
+        const string source = """
+            using FreakyKit.Forge;
+            namespace TestNs
+            {
+                public class Source { public string Name { get; set; } = ""; }
+                public class Dest   { public string Name { get; set; } = ""; }
+                [Forge]
+                public static partial class MyForges
+                {
+                    public static partial Dest ToDest(Source source);
+                    static partial void OnAfterToDest(Source source, Dest result);
+                    static partial void OnAfterToDest(Source source, Dest result) { }
+                }
+            }
+            """;
+        AssertNotContainsDiagnostic(source, "FKF020");
+    }
 }

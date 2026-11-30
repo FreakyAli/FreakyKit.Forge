@@ -2,7 +2,7 @@
 
 A pattern-by-pattern migration guide for teams moving from AutoMapper to compile-time mapping with Forge. Each section shows the AutoMapper pattern you're used to, then the Forge equivalent — copy-paste and adapt.
 
-> **Why migrate?** AutoMapper uses runtime reflection. Forge uses Roslyn source generators — your mapping code is generated at compile time, runs as plain C# assignments, and gives you 85 build-time diagnostics instead of runtime surprises. See [benchmarks](benchmarks.md) for the performance difference.
+> **Why migrate?** AutoMapper uses runtime reflection. Forge uses Roslyn source generators — your mapping code is generated at compile time, runs as plain C# assignments, and gives you 104 build-time diagnostics instead of runtime surprises. See [benchmarks](benchmarks.md) for the performance difference.
 
 ---
 
@@ -61,6 +61,7 @@ No registration, no DI, no startup cost. Declare your mappings; the source gener
 <!-- Add to your .csproj -->
 <PackageReference Include="FreakyKit.Forge.Generator" Version="1.5.0" />
 <PackageReference Include="FreakyKit.Forge.Analyzers" Version="1.5.0" />
+<!-- After 1.5.0, Generator brings Analyzers with it and the second line can go -->
 ```
 
 ```csharp
@@ -566,6 +567,10 @@ public static partial class PersonForges
 {
     public static partial PersonDto ToDto(Person source);
 
+    // Hooks: declare, then implement
+    static partial void OnBeforeToDto(Person source);
+    static partial void OnAfterToDto(Person source, PersonDto result);
+
     static partial void OnBeforeToDto(Person source)
     {
         // Runs before any assignments
@@ -848,7 +853,7 @@ Supports `Dictionary<string, object>` (with casting) and `Dictionary<string, str
 
 Use this checklist when migrating a project from AutoMapper to Forge:
 
-- [ ] **Install packages**: Add `FreakyKit.Forge.Generator` and `FreakyKit.Forge.Analyzers` to your project
+- [ ] **Install packages**: Add `FreakyKit.Forge.Generator` (it brings `FreakyKit.Forge.Analyzers`; on 1.5.0 and earlier add both) to your project
 - [ ] **Remove AutoMapper**: Uninstall `AutoMapper` and `AutoMapper.Extensions.Microsoft.DependencyInjection`
 - [ ] **Remove DI registration**: Delete `builder.Services.AddAutoMapper(...)` calls
 - [ ] **Remove IMapper injection**: Replace constructor-injected `IMapper` with static forge calls

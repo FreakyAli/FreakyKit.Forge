@@ -37,6 +37,19 @@ internal sealed class ForgeClassModel : IEquatable<ForgeClassModel>
     /// </summary>
     public IReadOnlyList<string> IncludedProfileClasses { get; }
 
+    /// <summary>
+    /// <c>using</c> directives for the top of the generated file: the forge class file's own
+    /// compilation-unit usings plus the namespaces of every type the generated code names by its short name.
+    /// Sorted and distinct, so equality is stable across runs.
+    /// </summary>
+    public IReadOnlyList<string> FileUsings { get; }
+
+    /// <summary>
+    /// <c>using</c> directives declared inside the forge class's namespace block(s); emitted inside the
+    /// generated namespace block so relative names resolve the same way.
+    /// </summary>
+    public IReadOnlyList<string> NamespaceUsings { get; }
+
     public ForgeClassModel(
         string @namespace,
         string className,
@@ -47,7 +60,9 @@ internal sealed class ForgeClassModel : IEquatable<ForgeClassModel>
         IReadOnlyList<ContainingTypeInfo>? containingTypes = null,
         bool generateExtensionMethods = true,
         IReadOnlyList<string>? includedForgeClasses = null,
-        IReadOnlyList<string>? includedProfileClasses = null)
+        IReadOnlyList<string>? includedProfileClasses = null,
+        IReadOnlyList<string>? fileUsings = null,
+        IReadOnlyList<string>? namespaceUsings = null)
     {
         Namespace = @namespace;
         ClassName = className;
@@ -59,6 +74,8 @@ internal sealed class ForgeClassModel : IEquatable<ForgeClassModel>
         ContainingTypes = containingTypes ?? Array.Empty<ContainingTypeInfo>();
         IncludedForgeClasses = includedForgeClasses ?? Array.Empty<string>();
         IncludedProfileClasses = includedProfileClasses ?? Array.Empty<string>();
+        FileUsings = fileUsings ?? Array.Empty<string>();
+        NamespaceUsings = namespaceUsings ?? Array.Empty<string>();
     }
 
     public bool Equals(ForgeClassModel other)
@@ -73,7 +90,9 @@ internal sealed class ForgeClassModel : IEquatable<ForgeClassModel>
             && Methods.SequenceEqual(other.Methods)
             && ContainingTypes.SequenceEqual(other.ContainingTypes)
             && IncludedForgeClasses.SequenceEqual(other.IncludedForgeClasses)
-            && IncludedProfileClasses.SequenceEqual(other.IncludedProfileClasses);
+            && IncludedProfileClasses.SequenceEqual(other.IncludedProfileClasses)
+            && FileUsings.SequenceEqual(other.FileUsings)
+            && NamespaceUsings.SequenceEqual(other.NamespaceUsings);
     }
 
     public override bool Equals(object obj) => Equals(obj as ForgeClassModel);
@@ -93,6 +112,10 @@ internal sealed class ForgeClassModel : IEquatable<ForgeClassModel>
                 hash = hash * 31 + (included?.GetHashCode() ?? 0);
             foreach (var profile in IncludedProfileClasses)
                 hash = hash * 31 + (profile?.GetHashCode() ?? 0);
+            foreach (var u in FileUsings)
+                hash = hash * 31 + u.GetHashCode();
+            foreach (var u in NamespaceUsings)
+                hash = hash * 31 + u.GetHashCode();
             return hash;
         }
     }

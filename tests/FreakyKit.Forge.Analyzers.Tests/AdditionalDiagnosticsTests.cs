@@ -469,8 +469,8 @@ public sealed class AdditionalDiagnosticsTests : AnalyzerTestBase
 
         // The [ForgeMap("FirstName")] on the constructor param should map
         // param "name" to source member "FirstName" — no missing ctor param error
-        AssertNotContainsDiagnostic(source, "FKF501");
-        AssertNotContainsDiagnostic(source, "FKF502");
+        AssertToolchainNotContainsDiagnostic(source, "FKF501");
+        AssertToolchainNotContainsDiagnostic(source, "FKF502");
     }
 
     [Fact]
@@ -503,7 +503,7 @@ public sealed class AdditionalDiagnosticsTests : AnalyzerTestBase
 
         // [ForgeMap("NonExistent")] points to a source member that doesn't exist,
         // so the constructor param can't be satisfied — FKF501 expected
-        AssertContainsDiagnostic(source, "FKF501");
+        AssertToolchainContainsDiagnostic(source, "FKF501");
     }
 
     [Fact]
@@ -538,8 +538,8 @@ public sealed class AdditionalDiagnosticsTests : AnalyzerTestBase
             """;
 
         // Without [ForgeMap], param names "name" and "age" match source members
-        AssertNotContainsDiagnostic(source, "FKF501");
-        AssertNotContainsDiagnostic(source, "FKF502");
+        AssertToolchainNotContainsDiagnostic(source, "FKF501");
+        AssertToolchainNotContainsDiagnostic(source, "FKF502");
     }
 
     // ─── FKF005: [Forge] on non-class type ──────────────────────────────────

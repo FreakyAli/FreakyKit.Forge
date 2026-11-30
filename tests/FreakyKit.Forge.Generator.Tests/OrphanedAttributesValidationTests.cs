@@ -367,4 +367,136 @@ public sealed class OrphanedAttributesValidationTests : GeneratorTestBase
         Assert.NotEmpty(result.Diagnostics.Where(d => d.Id == "FKF525"));
         Assert.NotEmpty(result.Diagnostics.Where(d => d.Id == "FKF526"));
     }
+
+    // ─── FKF527/FKF528 only fire when the attribute can't take effect ──────────
+
+    private static string Mapped(string sourceMembers, string destMembers) => $$"""
+        using FreakyKit.Forge;
+        namespace TestNs
+        {
+            public class Source { {{sourceMembers}} }
+            public class Dest   { {{destMembers}} }
+            [Forge]
+            public static partial class MyForges
+            {
+                public static partial Dest ToDest(Source source);
+            }
+        }
+        """;
+
+    [Fact]
+    public void FKF527_NotEmitted_ForForgeMapOnMappedSourceMember()
+    {
+        // [ForgeMap] on a source member renames the key / supplies DefaultValue — it has an effect
+        var result = RunGenerator(Mapped(
+            "[ForgeMap(\"Age\", DefaultValue = 18)] public int? Age { get; set; }",
+            "public int Age { get; set; }"));
+
+        AssertNoErrors(result);
+        Assert.DoesNotContain(result.Diagnostics, d => d.Id == "FKF527");
+        Assert.Contains("source.Age ?? 18", AssertSingleGeneratedFile(result));
+    }
+
+    [Theory]
+    [InlineData("[ForgeIgnore]")]
+    [InlineData("[ForgeIgnore(Side = ForgeIgnoreSide.Source)]")]
+    public void FKF528_NotEmitted_ForSourceSideIgnoreOnMappedSourceMember(string ignore)
+    {
+        var result = RunGenerator(Mapped(
+            $"public string Name {{ get; set; }} = \"\"; {ignore} public string Secret {{ get; set; }} = \"\";",
+            "public string Name { get; set; } = \"\"; public string Secret { get; set; } = \"\";"));
+
+        AssertNoErrors(result);
+        Assert.DoesNotContain(result.Diagnostics, d => d.Id == "FKF528");
+        Assert.DoesNotContain("source.Secret", AssertSingleGeneratedFile(result));
+    }
+
+    [Fact]
+    public void FKF528_DestinationSideIgnoreOnSourceOnlyType_EmitsWarning()
+    {
+        var result = RunGenerator(Mapped(
+            "[ForgeIgnore(Side = ForgeIgnoreSide.Destination)] public string Secret { get; set; } = \"\";",
+            "public string Secret { get; set; } = \"\";"));
+
+        var diag = Assert.Single(result.Diagnostics, d => d.Id == "FKF528");
+        Assert.Contains("Side = Destination", diag.GetMessage());
+        Assert.Contains("only used as a source", diag.GetMessage());
+    }
+
+    [Fact]
+    public void FKF528_SourceSideIgnoreOnDestinationOnlyType_EmitsWarning()
+    {
+        var result = RunGenerator(Mapped(
+            "public string Secret { get; set; } = \"\";",
+            "[ForgeIgnore(Side = ForgeIgnoreSide.Source)] public string Secret { get; set; } = \"\";"));
+
+        var diag = Assert.Single(result.Diagnostics, d => d.Id == "FKF528");
+        Assert.Contains("only used as a destination", diag.GetMessage());
+    }
+
+    [Fact]
+    public void FKF527_UnmappedType_MessageSaysWhy()
+    {
+        var result = RunGenerator("""
+            using FreakyKit.Forge;
+            namespace TestNs
+            {
+                public class Loose { [ForgeMap("Other")] public string Name { get; set; } = ""; }
+            }
+            """);
+
+        var diag = Assert.Single(result.Diagnostics, d => d.Id == "FKF527");
+        Assert.Contains("is not the source or destination of any forge method", diag.GetMessage());
+    }
+
+    [Theory]
+    [InlineData("[ForgeIgnore]")]
+    [InlineData("[ForgeIgnore(Side = ForgeIgnoreSide.Source)]")]
+    public void FKF528_NotReported_WhenIgnoreBlocksAFlatteningPath(string ignore)
+    {
+        // Address is only reached through Source.Address. The ignore stops Address.City from being
+        // flattened into Dest.AddressCity, so it has an effect.
+        var result = RunGenerator($$"""
+            using FreakyKit.Forge;
+            namespace TestNs
+            {
+                public class Address { {{ignore}} public string City { get; set; } = ""; }
+                public class Source  { public Address Address { get; set; } = new(); }
+                public class Dest    { public string AddressCity { get; set; } = ""; }
+
+                [Forge]
+                public static partial class Forges
+                {
+                    [ForgeMethod(AllowFlattening = true)]
+                    public static partial Dest ToDest(Source source);
+                }
+            }
+            """);
+
+        Assert.DoesNotContain(result.Diagnostics, d => d.Id == "FKF528");
+        Assert.DoesNotContain("AddressCity = ", AssertSingleGeneratedFile(result));
+    }
+
+    [Fact]
+    public void FKF528_StillReported_ForNestedTypeWhenFlatteningIsOff()
+    {
+        var result = RunGenerator("""
+            using FreakyKit.Forge;
+            namespace TestNs
+            {
+                public class Address { [ForgeIgnore] public string City { get; set; } = ""; }
+                public class Source  { public Address Address { get; set; } = new(); }
+                public class Dest    { public string AddressCity { get; set; } = ""; }
+
+                [Forge]
+                public static partial class Forges
+                {
+                    public static partial Dest ToDest(Source source);
+                }
+            }
+            """);
+
+        var diag = Assert.Single(result.Diagnostics, d => d.Id == "FKF528");
+        Assert.Contains("Address.City", diag.GetMessage());
+    }
 }

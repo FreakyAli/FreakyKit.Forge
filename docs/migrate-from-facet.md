@@ -324,6 +324,10 @@ public static partial class PersonForges
 {
     public static partial PersonDto ToDto(Person source);
 
+    // Hooks: declare, then implement
+    static partial void OnBeforeToDto(Person source);
+    static partial void OnAfterToDto(Person source, PersonDto result);
+
     static partial void OnBeforeToDto(Person source) { /* before assignments */ }
     static partial void OnAfterToDto(Person source, PersonDto result) { /* after assignments */ }
 }
@@ -441,7 +445,7 @@ Full diagnostic coverage across 7 categories — see [diagnostics.md](diagnostic
 
 ## Migration Checklist
 
-- [ ] **Install packages**: Add `FreakyKit.Forge.Generator` and `FreakyKit.Forge.Analyzers`
+- [ ] **Install packages**: Add `FreakyKit.Forge.Generator` (it brings `FreakyKit.Forge.Analyzers`; on 1.5.0 and earlier add both)
 - [ ] **Remove Facet**: Uninstall the Facet NuGet package
 - [ ] **Convert mapper classes**: Change `[FacetMapper] partial class` to `[Forge] static partial class`
 - [ ] **Make methods static**: All forge methods must be `static partial`

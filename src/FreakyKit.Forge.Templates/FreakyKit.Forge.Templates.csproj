@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Template-only package: `dotnet new install FreakyKit.Forge.Templates` -->
+  <PropertyGroup>
+    <TargetFramework>netstandard2.0</TargetFramework>
+    <PackageType>Template</PackageType>
+    <PackageId>FreakyKit.Forge.Templates</PackageId>
+    <Title>Forge templates</Title>
+    <Description>dotnet new templates for Forge, the compile-time object mapper. `dotnet new forge-mapper` scaffolds a [Forge] mapper class.</Description>
+    <PackageTags>$(PackageTags);dotnet-new;templates</PackageTags>
+
+    <IncludeBuildOutput>false</IncludeBuildOutput>
+    <NoDefaultExcludes>true</NoDefaultExcludes>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <EnableDefaultNoneItems>false</EnableDefaultNoneItems>
+    <NoWarn>$(NoWarn);NU5128</NoWarn>
+  </PropertyGroup>
+
+  <!-- Each template lives in content/<template>/ with its .template.config folder -->
+  <ItemGroup>
+    <None Include="content\**\*" Exclude="content\**\bin\**;content\**\obj\**"
+          Pack="true" PackagePath="content\%(RecursiveDir)%(Filename)%(Extension)" />
+  </ItemGroup>
+
+</Project>

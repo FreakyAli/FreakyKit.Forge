@@ -518,4 +518,71 @@ public sealed class PolymorphicMappingTests : GeneratorTestBase
         var result = RunGenerator(source);
         AssertNoErrors(result);
     }
+
+
+    // ─── FKF808: malformed [ForgePolymorphic] arguments ─────────────────────
+
+    private const string PolyTypes = """
+                public class Animal { public string Name { get; set; } = ""; }
+                public class Dog : Animal { public string Breed { get; set; } = ""; }
+                public class AnimalDto { public string Name { get; set; } = ""; }
+                public class DogDto : AnimalDto { public string Breed { get; set; } = ""; }
+        """;
+
+    private static string PolySource(string attributes) => $$"""
+        using FreakyKit.Forge;
+
+        namespace TestNs
+        {
+        {{PolyTypes}}
+
+            [Forge]
+            public static partial class AnimalForges
+            {
+                public static partial DogDto MapDog(Dog source);
+
+                {{attributes}}
+                public static partial AnimalDto MapAny(Animal source);
+            }
+        }
+        """;
+
+    [Fact]
+    public void FKF808_NullMethodName_EmitsError()
+    {
+        var result = RunGenerator(PolySource("[ForgePolymorphic(typeof(Dog), null)]"));
+
+        var diag = Assert.Single(result.Diagnostics, d => d.Id == "FKF808");
+        Assert.Equal(Microsoft.CodeAnalysis.DiagnosticSeverity.Error, diag.Severity);
+        Assert.Contains("must not be null", diag.GetMessage());
+        AssertNoGeneratedSource(result);
+    }
+
+    [Fact]
+    public void FKF808_ArrayDerivedType_EmitsError()
+    {
+        var result = RunGenerator(PolySource("[ForgePolymorphic(typeof(Dog[]), nameof(MapDog))]"));
+
+        var diag = Assert.Single(result.Diagnostics, d => d.Id == "FKF808");
+        Assert.Contains("found 'TestNs.Dog[]'", diag.GetMessage());
+        AssertNoGeneratedSource(result);
+    }
+
+    [Fact]
+    public void FKF808_MissingArguments_EmitsError()
+    {
+        var result = RunGenerator(PolySource("[ForgePolymorphic(typeof(Dog))]"));
+
+        var diag = Assert.Single(result.Diagnostics, d => d.Id == "FKF808");
+        Assert.Contains("could not be resolved", diag.GetMessage());
+    }
+
+    [Fact]
+    public void FKF808_NotEmitted_ForValidArguments()
+    {
+        var result = RunGenerator(PolySource("[ForgePolymorphic(typeof(Dog), nameof(MapDog))]"));
+
+        AssertNoErrors(result);
+        Assert.DoesNotContain(result.Diagnostics, d => d.Id == "FKF808");
+    }
 }

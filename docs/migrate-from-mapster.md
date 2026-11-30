@@ -2,7 +2,7 @@
 
 A pattern-by-pattern migration guide for teams moving from Mapster to Forge. Mapster supports both reflection-based and code-generation approaches — this guide covers both.
 
-> **Why migrate?** Mapster's reflection mode has runtime overhead; its code-generation mode (Mapster.Tool) generates code but still requires a runtime dependency. Forge is pure compile-time: zero runtime dependencies, zero reflection, and 85 build-time diagnostics that catch mistakes before you run.
+> **Why migrate?** Mapster's reflection mode has runtime overhead; its code-generation mode (Mapster.Tool) generates code but still requires a runtime dependency. Forge is pure compile-time: zero runtime dependencies, zero reflection, and 105 build-time diagnostics that catch mistakes before you run.
 
 ---
 
@@ -56,6 +56,7 @@ No runtime configuration, no DI:
 ```xml
 <PackageReference Include="FreakyKit.Forge.Generator" Version="1.5.0" />
 <PackageReference Include="FreakyKit.Forge.Analyzers" Version="1.5.0" />
+<!-- After 1.5.0, Generator brings Analyzers with it and the second line can go -->
 ```
 
 ```csharp
@@ -370,6 +371,10 @@ public static partial class PersonForges
 {
     public static partial PersonDto ToDto(Person source);
 
+    // Hooks: declare, then implement
+    static partial void OnBeforeToDto(Person source);
+    static partial void OnAfterToDto(Person source, PersonDto result);
+
     static partial void OnBeforeToDto(Person source) { /* ... */ }
     static partial void OnAfterToDto(Person source, PersonDto result) { /* ... */ }
 }
@@ -533,7 +538,7 @@ public static partial class AnimalForges
 
 ## Migration Checklist
 
-- [ ] **Install packages**: Add `FreakyKit.Forge.Generator` and `FreakyKit.Forge.Analyzers`
+- [ ] **Install packages**: Add `FreakyKit.Forge.Generator` (it brings `FreakyKit.Forge.Analyzers`; on 1.5.0 and earlier add both)
 - [ ] **Remove Mapster**: Uninstall `Mapster`, `Mapster.Core`, and `Mapster.Tool`
 - [ ] **Remove DI registration**: Delete `TypeAdapterConfig` and `ServiceMapper` registrations
 - [ ] **Remove `.Adapt<T>()` calls**: Replace with static forge calls or extension methods

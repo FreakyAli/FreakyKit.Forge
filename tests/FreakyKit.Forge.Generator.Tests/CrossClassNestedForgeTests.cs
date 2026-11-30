@@ -515,4 +515,39 @@ public sealed class CrossClassNestedForgeTests : GeneratorTestBase
         // Should emit FKF520 error for missing class
         AssertHasError(result, "FKF520");
     }
+
+    [Fact]
+    public void ForgeUses_ConverterFromIncludedClass_IsQualifiedAndCompiles()
+    {
+        // Regression: converters from [ForgeUses] classes were emitted unqualified (CS0103).
+        const string source = """
+            using FreakyKit.Forge;
+            using System.Collections.Generic;
+            namespace TestNs
+            {
+                public class Source { public int Zip { get; set; } public List<int> Codes { get; set; } = new(); }
+                public class Dest   { public string Zip { get; set; } = ""; public List<string> Codes { get; set; } = new(); }
+
+                [Forge]
+                public static partial class Converters
+                {
+                    [ForgeConverter]
+                    public static string IntToString(int value) => value.ToString();
+                }
+
+                [Forge]
+                [ForgeUses(typeof(Converters))]
+                public static partial class Forges
+                {
+                    public static partial Dest ToDest(Source source);
+                }
+            }
+            """;
+
+        var result = RunGenerator(source);
+        AssertNoErrors(result);
+        var generated = AssertGeneratedFiles(result, 2);
+        Assert.Contains("global::TestNs.Converters.IntToString(source.Zip)", generated);
+        Assert.Contains("global::TestNs.Converters.IntToString(x)", generated);
+    }
 }

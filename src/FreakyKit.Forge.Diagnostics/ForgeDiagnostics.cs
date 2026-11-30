@@ -19,12 +19,13 @@ namespace FreakyKit.Forge.Diagnostics;
 ///   FKF300–399: Nested forging & circularity (circular reference detection, nested method discovery)
 ///   FKF400–401: Member discovery (fields included/excluded, ShouldIncludeFields flag)
 ///   FKF500–532: P2/P3 feature diagnostics (Flattening FKF530-532, Conditional Mapping FKF510-512, Cross-Class Forge FKF520-523, Orphaned Attributes FKF524-528)
-///   FKF533–542: Mapping profiles / inheritance ([ForgeIncludes] validation and merge info)
-///   FKF543–599: RESERVED for future P2/P3 feature diagnostics
+///   FKF533–543: Mapping profiles / inheritance ([ForgeIncludes] validation and merge info)
+///   FKF544:     Flattening type mismatch
+///   FKF545–599: RESERVED for future P2/P3 feature diagnostics
 ///   FKF600–699: RESERVED for performance warnings (deep nesting, expression complexity, etc.)
 ///   FKF800–899: Polymorphic mapping diagnostics (dispatch validation, type compatibility, pattern reachability)
 ///
-/// When adding new features (P2/P3), allocate diagnostic IDs from the remaining FKF533–599 range.
+/// When adding new features (P2/P3), allocate diagnostic IDs from the remaining FKF545–599 range.
 /// When adding performance diagnostics, allocate from FKF600–699.
 /// When adding polymorphic mapping diagnostics, allocate from FKF800–899.
 /// This prevents ID collisions across versions and enables predictable diagnostic management.
@@ -143,6 +144,19 @@ public static class ForgeDiagnostics
         defaultSeverity: DiagnosticSeverity.Error,
         isEnabledByDefault: true,
         description: "Forge methods are declaration-only partial methods. The source generator provides the implementation. Having a body prevents generation.");
+
+    /// <summary>
+    /// FKF021 (Warning): A method has [ForgeMethod] but does not have a valid forge method shape,
+    /// so no implementation is generated for it.
+    /// </summary>
+    public static readonly DiagnosticDescriptor ForgeMethodInvalidShape = new(
+        id: "FKF021",
+        title: "ForgeMethod has invalid shape",
+        messageFormat: "Method '{0}' has [ForgeMethod] but {1}. No implementation will be generated.",
+        category: Category_MethodShape,
+        defaultSeverity: DiagnosticSeverity.Warning,
+        isEnabledByDefault: true,
+        description: "Forge methods must be static, partial, bodyless, non-generic, and either a create shape (one parameter, non-void return) or an update shape (two parameters, void return). A method marked [ForgeMethod] that does not meet these requirements is skipped by the generator.");
 
     /// <summary>
     /// FKF030 (Error): Two or more forge methods in the same class share the same name (overloading).
@@ -349,11 +363,11 @@ public static class ForgeDiagnostics
     public static readonly DiagnosticDescriptor ReadOnlyDestinationMember = new(
         id: "FKF107",
         title: "Read-only destination member skipped",
-        messageFormat: "Destination member '{0}.{1}' matches a source member but is read-only and cannot be assigned. Add a setter or exclude it with [ForgeIgnore].",
+        messageFormat: "Destination member '{0}.{1}' matches a source member but is read-only to the generated code and cannot be assigned. Add a public or internal setter, or exclude it with [ForgeIgnore].",
         category: Category_MemberMatching,
         defaultSeverity: DiagnosticSeverity.Info,
         isEnabledByDefault: true,
-        description: "The destination member has a matching source member but cannot be written to because it has no setter. The mapping is silently skipped.");
+        description: "The destination member has a matching source member but cannot be written by the generated code: it has no setter, its setter is not accessible (e.g. private set), it is a readonly field, or it is init-only in an update method.");
 
     /// <summary>
     /// FKF108 (Info): A source member has no getter and cannot be read from during mapping.
@@ -361,11 +375,11 @@ public static class ForgeDiagnostics
     public static readonly DiagnosticDescriptor WriteOnlySourceMember = new(
         id: "FKF108",
         title: "Write-only source member skipped",
-        messageFormat: "Source member '{0}.{1}' has no getter and cannot be read. It will not be mapped.",
+        messageFormat: "Source member '{0}.{1}' has no getter accessible to the generated code and cannot be read. It will not be mapped.",
         category: Category_MemberMatching,
         defaultSeverity: DiagnosticSeverity.Info,
         isEnabledByDefault: true,
-        description: "The source member is write-only (setter only, no getter). It cannot be read during mapping and will be excluded from member discovery.");
+        description: "The source member has no getter, or its getter is not accessible from the forge class (e.g. private or protected get). It cannot be read during mapping and is excluded from member discovery.");
 
     /// <summary>
     /// FKF109 (Warning): A member has both [ForgeIgnore] and [ForgeMap], which is a conflicting configuration.
@@ -390,6 +404,20 @@ public static class ForgeDiagnostics
         defaultSeverity: DiagnosticSeverity.Warning,
         isEnabledByDefault: true,
         description: "The [ForgeMap] attribute specifies the same name as the member itself. This is a no-op and is almost certainly a copy-paste mistake. Remove [ForgeMap] or correct the target name.");
+
+    /// <summary>
+    /// FKF113 (Info): A member has a same-named counterpart on the other side of the mapping but is not
+    /// mapped because the member itself is not accessible from the generated code (private, protected,
+    /// or internal to another assembly). Inaccessible getters/setters are reported as FKF108/FKF107.
+    /// </summary>
+    public static readonly DiagnosticDescriptor MemberNotAccessible = new(
+        id: "FKF113",
+        title: "Member not accessible to generated code",
+        messageFormat: "Member '{0}' on '{1}' is {2} and cannot be accessed by the generated code, so it is not mapped",
+        category: Category_MemberMatching,
+        defaultSeverity: DiagnosticSeverity.Info,
+        isEnabledByDefault: true,
+        description: "The generated mapping code runs in a static forge class, so it can only use public members and internal members from the same assembly. A private, protected, or other-assembly internal member is skipped even when the other side has a member with the same name. Make the member public or internal, or map it through a constructor parameter.");
 
     // ─── Strict Mapping (Drift Detection) ──────────────────────────────────────
 
@@ -470,6 +498,19 @@ public static class ForgeDiagnostics
         defaultSeverity: DiagnosticSeverity.Warning,
         isEnabledByDefault: true,
         description: "A safe implicit numeric conversion was applied, but it may lose precision. Examples: float->double, int/uint->float, long/ulong->float/double.");
+
+    /// <summary>
+    /// FKF204 (Error): A forge method's source or destination type is not a supported named type
+    /// (e.g. an array mapped to a non-collection type, a type parameter, a pointer, or dynamic).
+    /// </summary>
+    public static readonly DiagnosticDescriptor UnsupportedForgeMethodType = new(
+        id: "FKF204",
+        title: "Unsupported forge method type",
+        messageFormat: "Forge method '{0}' cannot be generated: {1} type '{2}' is not supported. Source and destination types must be classes, structs, records, collections (on both sides), or dictionaries.",
+        category: Category_TypeSafety,
+        defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true,
+        description: "The generator can only map between named types (classes, structs, records), between two collection types, or between an object and a dictionary. Arrays mapped to non-collection types, type parameters, pointers, and dynamic are not supported.");
 
     /// <summary>
     /// FKF210 (Info): An enum cast mapping was applied from source to destination enum type.
@@ -801,6 +842,19 @@ public static class ForgeDiagnostics
         description: "Expression property nesting is limited to 7 levels to prevent unbounded source code growth and compiler errors. Restructure the mapping to use flattening or converters instead.");
 
     /// <summary>
+    /// FKF514 (Warning): GenerateExpression = true is set but no expression property is generated —
+    /// either the method kind does not support expressions, or every member was excluded.
+    /// </summary>
+    public static readonly DiagnosticDescriptor ExpressionPropertyNotGenerated = new(
+        id: "FKF514",
+        title: "Expression property not generated",
+        messageFormat: "Forge method '{0}' has GenerateExpression = true, but no expression property is generated: {1}",
+        category: Category_TypeSafety,
+        defaultSeverity: DiagnosticSeverity.Warning,
+        isEnabledByDefault: true,
+        description: "The <MethodName>Expression property is only generated for create methods that map at least one member in a translatable way. Collection projection and dictionary mapping methods do not support expression properties, and a create method whose members are all excluded (see FKF506) would project an empty object, so its property is suppressed. Code that references the property will not compile.");
+
+    /// <summary>
     /// FKF510 (Error): A condition method referenced in [ForgeMap] was not found.
     /// </summary>
     public static readonly DiagnosticDescriptor ConditionMethodNotFound = new(
@@ -935,45 +989,45 @@ public static class ForgeDiagnostics
         description: "[ForgeConverter] can only be used on methods in classes decorated with [Forge]. The containing class must be a static partial class with the [Forge] attribute.");
 
     /// <summary>
-    /// FKF527 (Warning): A member has [ForgeMap] but it is on a source type (not a destination type).
+    /// FKF527 (Warning): A member has [ForgeMap] but its type is not the source or destination of any forge method.
     /// [ForgeMap] only affects destination type members.
     /// </summary>
     public static readonly DiagnosticDescriptor ForgeMapOnSourceMember = new(
         id: "FKF527",
-        title: "ForgeMap on source type member",
-        messageFormat: "[ForgeMap] on '{0}' has no effect. [ForgeMap] is meant for destination type members. This attribute only takes effect when applied to the actual destination type being generated to.",
+        title: "ForgeMap has no effect",
+        messageFormat: "[ForgeMap] on '{0}' has no effect: {1}",
         category: Category_MemberMatching,
         defaultSeverity: DiagnosticSeverity.Warning,
         isEnabledByDefault: true,
-        description: "[ForgeMap] attributes are typically placed on destination type members to customize their mapping behavior. If this attribute appears on a source type (the type being mapped from), it has no effect and should be removed or moved to the destination type.");
+        description: "[ForgeMap] takes effect on members of a type that is the source or destination of a forge method (on a source member it renames the lookup key and supplies DefaultValue/IgnoreIfNull/ShareReference/Condition; on a destination member it picks the source member). On a type that no forge method maps from or to, it does nothing.");
 
     /// <summary>
-    /// FKF528 (Warning): A member has [ForgeIgnore] but it is on a source type (not a destination type).
+    /// FKF528 (Warning): A member has [ForgeIgnore] but it cannot take effect (type not mapped, or Side names an unused side).
     /// [ForgeIgnore] only affects destination type members.
     /// </summary>
     public static readonly DiagnosticDescriptor ForgeIgnoreOnSourceMember = new(
         id: "FKF528",
-        title: "ForgeIgnore on source type member",
-        messageFormat: "[ForgeIgnore] on '{0}' has no effect. [ForgeIgnore] is meant for destination type members. This attribute only takes effect when applied to the actual destination type being generated to.",
+        title: "ForgeIgnore has no effect",
+        messageFormat: "[ForgeIgnore] on '{0}' has no effect: {1}",
         category: Category_MemberMatching,
         defaultSeverity: DiagnosticSeverity.Warning,
         isEnabledByDefault: true,
-        description: "[ForgeIgnore] attributes are typically placed on destination type members to exclude them from mapping. If this attribute appears on a source type (the type being mapped from), it has no effect and should be removed or moved to the destination type.");
+        description: "[ForgeIgnore] excludes a member on the side(s) given by Side (default Both): on a source type it stops the member from being read (including as a flattening path), on a destination type it stops the member from being assigned. It has no effect on a type that no forge method maps from or to, or when Side names a side the type is never used on.");
 
     /// <summary>
-    /// FKF530 (Error): Ambiguous flattening was auto-resolved by preferring the longest prefix match.
+    /// FKF530 (Error): More than one complete flattening path resolves a destination member.
     /// When multiple source property paths could match a destination member name, the generator
     /// uses the longest-matching prefix to disambiguate, then continues recursively.
     /// This is an error to force explicit resolution and prevent silent bugs from unclear mappings.
     /// </summary>
     public static readonly DiagnosticDescriptor AmbiguousFlatteningAutoResolved = new(
         id: "FKF530",
-        title: "Ambiguous flattening auto-resolved",
-        messageFormat: "Destination member '{0}' matched via ambiguous flattening: multiple prefixes could match '{1}'. The longest prefix '{2}' was selected. Ambiguous flattening is not allowed — explicitly resolve this by renaming the destination member or excluding one of the source properties with [ForgeIgnore].",
+        title: "Ambiguous flattening",
+        messageFormat: "Destination member '{0}' can be flattened from more than one source path (for example '{2}'). Ambiguous flattening is not allowed: add [ForgeIgnore] to the source property on the path you don't want, or rename a member so only one path matches.",
         category: Category_MemberMatching,
         defaultSeverity: DiagnosticSeverity.Error,
         isEnabledByDefault: true,
-        description: "Ambiguous flattening occurs when multiple source property paths could match a destination member name's prefix. The generator uses a greedy longest-prefix strategy to disambiguate, but this can hide bugs and lead to unexpected mappings. This is now an error to force explicit, intentional naming. Resolve it by renaming the destination member to be unambiguous, excluding one of the ambiguous source properties with [ForgeIgnore], or adjusting your type structure to eliminate the ambiguity.");
+        description: "More than one complete source path (every segment matches and the final property type equals the destination type) resolves the destination member. Forge will not pick one silently. Exclude one path with [ForgeIgnore] on its source property, or rename a member so only one path matches. To set the member yourself instead, first exclude it from automatic mapping with [ForgeIgnore] on the destination member, then assign it in an after-hook.");
 
     /// <summary>
     /// FKF531 (Info): Deep flattening (3+ levels) was detected on a destination member.
@@ -1000,6 +1054,19 @@ public static class ForgeDiagnostics
         defaultSeverity: DiagnosticSeverity.Error,
         isEnabledByDefault: true,
         description: "Flattening is limited to 10 levels of nesting to prevent unbounded recursive traversal. Restructure the source type hierarchy to be less deeply nested, or use nested forging instead of flattening for this member.");
+
+    /// <summary>
+    /// FKF544 (Warning): A flattened source path matches a destination member by name, but the
+    /// types differ, so the member is not mapped via flattening.
+    /// </summary>
+    public static readonly DiagnosticDescriptor FlatteningTypeMismatch = new(
+        id: "FKF544",
+        title: "Flattening path type mismatch",
+        messageFormat: "Destination member '{0}' matches flattened source path '{1}' by name, but the types differ ('{2}' vs '{3}'). Flattening requires an exact type match, so the member is not mapped.",
+        category: Category_MemberMatching,
+        defaultSeverity: DiagnosticSeverity.Warning,
+        isEnabledByDefault: true,
+        description: "Flattening only maps a nested source property when its type exactly matches the destination member's type. Change one of the types, add a [ForgeMap] with a compatible source, or map the member in an after-hook.");
 
     /// <summary>
     /// FKF700 (Error): Dictionary key type is not string.
@@ -1036,6 +1103,18 @@ public static class ForgeDiagnostics
         defaultSeverity: DiagnosticSeverity.Error,
         isEnabledByDefault: true,
         description: "ReturnNull policy cannot be used with non-nullable destination types. Change to UseDefault, Skip, or Throw, or make the type nullable.");
+
+    /// <summary>
+    /// FKF703 (Warning): A dictionary-to-object destination member can't be set after construction.
+    /// </summary>
+    public static readonly DiagnosticDescriptor DictionaryMemberNotSettable = new(
+        id: "FKF703",
+        title: "Dictionary destination member can't be set",
+        messageFormat: "Member '{0}' of '{1}' is {2} and can't be set from the dictionary; it keeps its initial value",
+        category: Category_TypeSafety,
+        defaultSeverity: DiagnosticSeverity.Warning,
+        isEnabledByDefault: true,
+        description: "Dictionary-to-object methods create the object and then assign each value found in the dictionary. Get-only and init-only properties, setters the forge class can't access, and readonly fields can't be assigned that way. Give the member a setter the forge class can access if it should be filled from the dictionary.");
 
     // ─── Mapping Profiles / Inheritance ([ForgeIncludes]) ──────────────────
 
@@ -1165,6 +1244,19 @@ public static class ForgeDiagnostics
         isEnabledByDefault: true,
         description: "[ForgeIncludes] can only be used on classes decorated with [Forge]. The class must be a static partial class with the [Forge] attribute to use [ForgeIncludes].");
 
+    /// <summary>
+    /// FKF543 (Warning): A compatible method in an included profile class could not be extracted
+    /// (it has errors), so none of its assignments are inherited.
+    /// </summary>
+    public static readonly DiagnosticDescriptor IncludesProfileMethodFailed = new(
+        id: "FKF543",
+        title: "Included profile method could not be extracted",
+        messageFormat: "Assignments from '{0}' in included profile '{1}' were not inherited because that method could not be generated. Fix the diagnostics reported on '{0}'.",
+        category: Category_Includes,
+        defaultSeverity: DiagnosticSeverity.Warning,
+        isEnabledByDefault: true,
+        description: "A profile method is type-compatible with this forge method, but it has errors of its own and produced no mapping. None of its assignments are inherited until those errors are fixed.");
+
     // ─── Polymorphic Mapping ────────────────────────────────────────────────
 
     /// <summary>
@@ -1262,6 +1354,19 @@ public static class ForgeDiagnostics
         defaultSeverity: DiagnosticSeverity.Error,
         isEnabledByDefault: true,
         description: "[ForgePolymorphic] can only be used on methods in classes decorated with [Forge]. The containing class must be a static partial class with the [Forge] attribute.");
+
+    /// <summary>
+    /// FKF808 (Error): A [ForgePolymorphic] attribute has arguments that cannot be used
+    /// (non-class derived type or null method name).
+    /// </summary>
+    public static readonly DiagnosticDescriptor PolymorphicInvalidArguments = new(
+        id: "FKF808",
+        title: "Invalid ForgePolymorphic arguments",
+        messageFormat: "[ForgePolymorphic] on method '{0}' has invalid arguments: {1}",
+        category: Category_Polymorphic,
+        defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true,
+        description: "[ForgePolymorphic] requires a named derived source type (a class, record, struct, or interface — not an array, pointer, or type parameter) and a non-null mapping method name. An interface or other type that isn't assignable to the source parameter is reported as FKF802. Use typeof(DerivedType) and nameof(MappingMethod).");
 
 }
 

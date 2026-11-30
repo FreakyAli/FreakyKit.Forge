@@ -28,7 +28,7 @@ public sealed class InvalidConverterTests : AnalyzerTestBase
             """;
 
         AssertNotContainsDiagnostic(source, "FKF221");
-        AssertNotContainsDiagnostic(source, "FKF200");
+        AssertToolchainNotContainsDiagnostic(source, "FKF200");
     }
 
     [Fact]
@@ -157,7 +157,7 @@ public sealed class InvalidConverterTests : AnalyzerTestBase
             }
             """;
 
-        AssertContainsDiagnostic(source, "FKF221");
-        AssertContainsDiagnostic(source, "FKF200");
+        AssertToolchainContainsDiagnostic(source, "FKF221");
+        AssertToolchainContainsDiagnostic(source, "FKF200");
     }
 }

@@ -315,6 +315,33 @@ public sealed class ClassShapeAndAdvancedDiagnosticsTests : AnalyzerTestBase
     }
 
     [Fact]
+    public void FKF222_ConvertersDifferingOnlyInNullableAnnotation_EmitsWarning()
+    {
+        // `string` and `string?` are the same type pair for converter lookup, so these are duplicates
+        const string source = """
+            #nullable enable
+            using FreakyKit.Forge;
+            namespace TestNs
+            {
+                public class Source { public string Code { get; set; } = ""; }
+                public class Dest   { public int Code { get; set; } }
+                [Forge]
+                public static partial class MyForges
+                {
+                    public static partial Dest ToDest(Source source);
+
+                    [ForgeConverter]
+                    public static int Parse(string value) => int.Parse(value);
+
+                    [ForgeConverter]
+                    public static int ParseOrZero(string? value) => value == null ? 0 : int.Parse(value);
+                }
+            }
+            """;
+        AssertContainsDiagnostic(source, "FKF222");
+    }
+
+    [Fact]
     public void FKF222_SingleConverterForTypePair_NoWarning()
     {
         const string source = """

@@ -25,12 +25,12 @@ public sealed class TypeSafetyAndNestedTests : AnalyzerTestBase
                 }
             }
             """;
-        AssertContainsDiagnostic(source, "FKF200");
+        AssertToolchainContainsDiagnostic(source, "FKF200");
     }
 
     [Fact]
     public void FKF200_CompatibleTypes_NoError() =>
-        AssertNotContainsDiagnostic("""
+        AssertToolchainNotContainsDiagnostic("""
             using FreakyKit.Forge;
             namespace TestNs
             {
@@ -66,7 +66,7 @@ public sealed class TypeSafetyAndNestedTests : AnalyzerTestBase
             }
             """;
         AssertContainsDiagnostic(source, "FKF300");
-        AssertNotContainsDiagnostic(source, "FKF200");
+        AssertToolchainNotContainsDiagnostic(source, "FKF200");
     }
 
     [Fact]
@@ -107,8 +107,8 @@ public sealed class TypeSafetyAndNestedTests : AnalyzerTestBase
                 }
             }
             """;
-        AssertContainsDiagnostic(source, "FKF200");
-        AssertNotContainsDiagnostic(source, "FKF300");
+        AssertToolchainContainsDiagnostic(source, "FKF200");
+        AssertToolchainNotContainsDiagnostic(source, "FKF300");
     }
 
 }

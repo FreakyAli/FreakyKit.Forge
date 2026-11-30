@@ -1,6 +1,6 @@
 # Diagnostics Reference
 
-Forge emits 97 diagnostics across 9 categories. Error-severity diagnostics block source generation entirely for the affected forge class — no partial output is emitted.
+Forge emits 105 diagnostics across 9 categories. Error-severity diagnostics block source generation entirely for the affected forge class — no partial output is emitted.
 
 **Quick terminology:** In diagnostic messages, **source** = the type you map FROM (the method parameter), **destination** = the type you map TO (the return type). A "source member" is a property on the input type; a "destination member" is a property on the output type.
 
@@ -140,6 +140,31 @@ public static partial PersonDto ToDto(Person source)
 
 // Correct — declaration only
 public static partial PersonDto ToDto(Person source);
+```
+
+### FKF021 — ForgeMethod has invalid shape
+
+| | |
+|--|--|
+| **Severity** | Warning |
+| **Category** | FreakyKit.Forge.MethodShape |
+| **Message** | Method '{0}' has [ForgeMethod] but {1}. No implementation will be generated. |
+
+Emitted by the generator when a method is explicitly marked `[ForgeMethod]` but cannot be a forge method, so it is skipped. The message says why: the method is not static, not declared `partial`, is generic, or has the wrong parameter count for its return type. Create methods take exactly one parameter and return a value; update methods take two parameters (source, destination) and return `void`. A `partial` method with a body is reported as FKF020 instead.
+
+```csharp
+[Forge]
+public static partial class MyForges
+{
+    [ForgeMethod]
+    public static partial PersonDto ToDto(Person a, Person b);   // FKF021 — create needs one parameter
+
+    [ForgeMethod]
+    public static PersonDto ToDto2(Person source) => new();     // FKF021 — not partial
+
+    [ForgeMethod]
+    public static partial PersonDto ToDto3<T>(Person source);   // FKF021 — generic
+}
 ```
 
 ### FKF030 — Forge method name overloaded
@@ -402,9 +427,13 @@ public static partial Dest ToDest(Source source);
 |--|--|
 | **Severity** | Info |
 | **Category** | FreakyKit.Forge.MemberMatching |
-| **Message** | Destination member '{0}.{1}' matches a source member but is read-only and cannot be assigned. Add a setter or exclude it with [ForgeIgnore]. |
+| **Message** | Destination member '{0}.{1}' matches a source member but is read-only to the generated code and cannot be assigned. Add a public or internal setter, or exclude it with [ForgeIgnore]. |
 
-Emitted when a destination member matches a source member by name but has no setter (get-only property or readonly field). The mapping is silently skipped. Either add a setter to the destination member, supply the value through a constructor parameter, or exclude the member with `[ForgeIgnore]` to suppress this diagnostic.
+Emitted when a destination member matches a source member by name but the generated code cannot write it: a get-only property, a readonly field, a setter that isn't accessible from the forge class (`private set`, `protected set`, or `internal set` from another assembly that doesn't grant `[InternalsVisibleTo]`), or an init-only property in an update method. Members inherited from a base class count too; when a derived class re-declares the member with `new`, the derived declaration decides. Either make the setter public or internal, supply the value through a constructor parameter, or exclude the member with `[ForgeIgnore]` to suppress this diagnostic.
+
+```csharp
+public class PersonDto { public string Name { get; private set; } }  // FKF107 — setter is private
+```
 
 ### FKF108 — Write-only source member skipped
 
@@ -412,9 +441,9 @@ Emitted when a destination member matches a source member by name but has no set
 |--|--|
 | **Severity** | Info |
 | **Category** | FreakyKit.Forge.MemberMatching |
-| **Message** | Source member '{0}.{1}' has no getter and cannot be read. It will not be mapped. |
+| **Message** | Source member '{0}.{1}' has no getter accessible to the generated code and cannot be read. It will not be mapped. |
 
-Emitted when a source property has only a setter and no getter. Since the generator reads from the source, a write-only member cannot participate in mapping and is excluded from member discovery.
+Emitted when a source property has no getter, or its getter isn't accessible from the forge class (`private get`, `protected get`, or `internal get` from another assembly that doesn't grant `[InternalsVisibleTo]`). Since the generator reads from the source, such a member cannot participate in mapping and is excluded from member discovery.
 
 ### FKF109 — Member both ignored and explicitly mapped
 
@@ -507,53 +536,73 @@ public string Name { get; set; }
 public string Name { get; set; }
 ```
 
-### FKF530 — Ambiguous flattening auto-resolved
+### FKF113 — Member not accessible to generated code
+
+| | |
+|--|--|
+| **Severity** | Info |
+| **Category** | FreakyKit.Forge.MemberMatching |
+| **Message** | Member '{0}' on '{1}' is {2} and cannot be accessed by the generated code, so it is not mapped |
+
+The generated mapping code lives in your static forge class, so it can only use public members and `internal` members from the same assembly or from an assembly that grants it `[InternalsVisibleTo]`. A private, protected, or private protected member — or an `internal` member from another assembly without `[InternalsVisibleTo]` — is skipped. FKF113 is emitted only when the other side has a member with the same name, so unrelated private members stay quiet. A destination member set through a constructor parameter is not reported.
+
+The analyzer also reports the unmatched counterpart (FKF100/FKF101, or FKF110/FKF111 in strict mode); FKF113 explains why the match was skipped. An accessible member with an inaccessible accessor is reported separately — FKF108 for a getter, FKF107 for a setter.
+
+```csharp
+public class Person    { private string Name { get; set; } }   // FKF113 — member is private
+public class PersonDto { public string Name { get; set; } }
+```
+
+### FKF530 — Ambiguous flattening
 
 | | |
 |--|--|
 | **Severity** | Error |
 | **Category** | FreakyKit.Forge.MemberMatching |
-| **Message** | Destination member '{0}' matched via ambiguous flattening: multiple prefixes could match '{1}'. The longest prefix '{2}' was selected. Ambiguous flattening is not allowed — explicitly resolve this by renaming the destination member or excluding one of the source properties with [ForgeIgnore]. |
+| **Message** | Destination member '{0}' can be flattened from more than one source path (for example '{2}'). Ambiguous flattening is not allowed: add [ForgeIgnore] to the source property on the path you don't want, or rename a member so only one path matches. |
 
-**Error — blocks source generation.** Emitted when a destination member name could be decomposed in multiple ways. Ambiguous flattening is a strict validation error designed to prevent silent bugs from unclear mappings. The generator detects this and requires explicit resolution.
-
-To fix, choose one of the following:
-1. **Rename the destination member** to be unambiguous — make it clear which path should be used
-2. **Exclude the ambiguous source property** using `[ForgeIgnore]` on the source type to eliminate the ambiguity
-3. **Restructure your types** to avoid overlapping property names that create ambiguity
-
-Example: if a destination has `AddressCityName` and the source has both `AddressCity` (with property `Name`) and `Address.CityName`, the ambiguity must be resolved explicitly. The generator will not silently pick the longest prefix.
+**Error — blocks source generation.** Emitted when a destination member name decomposes into more than one *complete* source path whose final property type matches the destination type. Partial matches that dead-end, or that end in a different type, don't count — so a name like `AddressCity` next to `Address.City` isn't ambiguous unless both paths actually resolve. Forge never silently picks one of two valid paths.
 
 ```csharp
+public class Address     { public string CityName { get; set; } = ""; }
+public class AddressCity { public string Name { get; set; } = ""; }
+
 public class Source
 {
-    public Address Address { get; set; }      // has City.Name
-    public string AddressCity { get; set; }   // also has CityName property
+    public Address Address { get; set; } = new();         // Address.CityName
+    public AddressCity AddressCity { get; set; } = new(); // AddressCity.Name
 }
-
-public class Dest { public string AddressCityName { get; set; } }
+public class Dest { public string AddressCityName { get; set; } = ""; }
 
 [ForgeMethod(AllowFlattening = true)]
-public static partial Dest ToDto(Source source);
-// FKF530 Error: Could be Address.City.Name or AddressCity.Name — ambiguous!
-
-// Fix 1: Rename destination member to be specific
-public class Dest { public string AddressCityPropertyName { get; set; } }
-
-// Fix 2: Exclude the ambiguous source property
-public class Source
-{
-    public Address Address { get; set; }      // has City.Name
-    [ForgeIgnore] public string AddressCity { get; set; }   // excluded
-}
-
-// Fix 3: Rename the source property to avoid overlap
-public class Source
-{
-    public Address Address { get; set; }      // has City.Name
-    public string CityFullName { get; set; }  // different name
-}
+public static partial Dest ToDto(Source source);   // FKF530 — both paths resolve 'AddressCityName'
 ```
+
+To fix, make exactly one path resolve:
+
+```csharp
+// Fix 1: ignore the source property on the path you don't want — flattening skips ignored properties
+public class Source
+{
+    public Address Address { get; set; } = new();
+    [ForgeIgnore(Side = ForgeIgnoreSide.Source)] public AddressCity AddressCity { get; set; } = new();
+}
+// Generates: __result.AddressCityName = source.Address?.CityName;
+
+// Fix 2: rename a member so the names no longer overlap
+public class Source
+{
+    public Address Address { get; set; } = new();
+    public AddressCity PrimaryCity { get; set; } = new();
+}
+
+// Fix 3: take the member out of flattening and set it yourself in an after-hook
+public class Dest { [ForgeIgnore] public string AddressCityName { get; set; } = ""; }
+static partial void OnAfterToDto(Source source, Dest result);
+static partial void OnAfterToDto(Source source, Dest result) => result.AddressCityName = source.Address.CityName;
+```
+
+`[ForgeMap]` takes a member name, not a path — `[ForgeMap("Address.CityName")]` reports FKF104.
 
 ### FKF531 — Deep flattening detected
 
@@ -587,12 +636,31 @@ No action required — this is informational only.
 | **Category** | FreakyKit.Forge.MemberMatching |
 | **Message** | Destination member '{0}' exceeds the maximum flattening depth of 10 levels. Flattening stopped. |
 
-Emitted when a destination member's flattened path would require traversing more than 10 levels of nested properties. Flattening is limited to 10 levels to prevent unbounded recursive traversal and excessive generated code.
+Emitted when a destination member's flattened path would require traversing more than 10 levels of nested properties. Also emitted when a shallower path resolves but another candidate path passes the limit, because the mapping can't then be proven unambiguous. Flattening is limited to 10 levels to prevent unbounded recursive traversal and excessive generated code.
 
 To fix:
 - Restructure the source type hierarchy to be less deeply nested
 - Use nested forging instead of flattening for this member (set `AllowNestedForging = true` and provide forge methods)
 - Split the mapping into multiple steps with intermediate types
+
+### FKF544 — Flattening path type mismatch
+
+| | |
+|--|--|
+| **Severity** | Warning |
+| **Category** | FreakyKit.Forge.MemberMatching |
+| **Message** | Destination member '{0}' matches flattened source path '{1}' by name, but the types differ ('{2}' vs '{3}'). Flattening requires an exact type match, so the member is not mapped. |
+
+Emitted when `AllowFlattening = true`, a destination member has no direct source match, and a nested source path matches it by name but has a different type. Flattening does not apply conversions, so the member is left unmapped. Make the types match, map the member in an after-hook, or rename one side.
+
+```csharp
+public class Address  { public int Zip { get; set; } }
+public class Order    { public Address Address { get; set; } }
+public class OrderDto { public string AddressZip { get; set; } }
+
+[ForgeMethod(AllowFlattening = true)]
+public static partial OrderDto ToDto(Order source);  // FKF544 — Address.Zip is int, AddressZip is string
+```
 
 ---
 
@@ -668,6 +736,22 @@ public class Dest   { public double Value { get; set; } }
 public class Source2 { public int Count { get; set; } }
 public class Dest2   { public float FloatCount { get; set; } }
 // Generates: __result.FloatCount = source.Count;  // FKF203: int → float may lose precision
+```
+
+### FKF204 — Unsupported forge method type
+
+| | |
+|--|--|
+| **Severity** | Error |
+| **Category** | FreakyKit.Forge.TypeSafety |
+| **Message** | Forge method '{0}' cannot be generated: {1} type '{2}' is not supported. Source and destination types must be classes, structs, records, collections (on both sides), or dictionaries. |
+
+The generator maps between named types (classes, structs, records), between two collection types, or between an object and a dictionary. A method whose source or destination is any other kind of type — an array mapped to or from a non-collection type, a type parameter, a pointer, or `dynamic` — cannot be generated.
+
+```csharp
+public static partial PersonDto ToDto(int[] source);       // FKF204 — array → object
+public static partial int[] ToArray(Person source);        // FKF204 — object → array
+public static partial PersonDto[] ToDtos(Person[] source); // OK — collection on both sides
 ```
 
 ### FKF210 — Enum cast mapping
@@ -1141,6 +1225,8 @@ Some mapping cases have no equivalent encoding inside an expression tree:
 The imperative method continues to map the member normally. The expression property emits with the
 remaining translatable members.
 
+**Nested forge methods.** When a nested forge method is inlined into the expression, the same rules apply to *its* members. Each member dropped from the inlined object initializer gets its own FKF506 with the full member path (for example `Address.Zip`). A nested forge method declared in another forge class (via `[ForgeUses]`) cannot be inlined at all — the whole member is excluded and the message says so.
+
 ### FKF507 — Circular nested forge in expression property
 
 | | |
@@ -1186,6 +1272,22 @@ the generated source is becoming unwieldy.
 | **Message** | Expression property for '{0}' exceeds the maximum nesting depth of 7 levels. This generates excessive source code and may cause compiler errors. Consider using flattening or a converter instead of nested-forge inlining. |
 
 Expression property nesting depth is capped at 7 levels to prevent generating excessively large source files that could exceed compiler limits or cause performance issues. If your mapping requires deeper nesting, refactor to use flattening (`AllowFlattening = true`) or a custom converter instead.
+
+### FKF514 — Expression property not generated
+
+| | |
+|--|--|
+| **Severity** | Warning |
+| **Category** | FreakyKit.Forge.TypeSafety |
+| **Message** | Forge method '{0}' has GenerateExpression = true, but no expression property is generated: {1} |
+
+Emitted when `GenerateExpression = true` is set but the `<MethodName>Expression` property does not exist in the generated code, so any code that references it will not compile. The reason is one of:
+
+- **Collection projection method** (`List<PersonDto> ToDtos(List<Person>)`) — expression properties are only generated for single-object create methods. Put `GenerateExpression = true` on the element method and use `.Select(Forges.ToDtoExpression)` on the query.
+- **Dictionary mapping method** — dictionary ↔ object mapping has no expression-tree form.
+- **Every member excluded** — each member was excluded for a reason reported by FKF506 (guards, converters, and so on), and construction is parameterless, so the projection would be an empty `new Dest()`. It is suppressed rather than silently projecting nothing.
+
+Update methods (FKF504) and polymorphic dispatch methods (FKF805) have their own errors.
 
 ---
 
@@ -1480,68 +1582,49 @@ public static partial class MyForges
 }
 ```
 
-### FKF527 — [ForgeMap] on source type member
+### FKF527 — [ForgeMap] has no effect
 
 | | |
 |--|--|
 | **Severity** | Warning |
 | **Category** | FreakyKit.Forge.MemberMatching |
-| **Message** | [ForgeMap] on '{0}' has no effect. [ForgeMap] is meant for destination type members. This attribute only takes effect when applied to the actual destination type being generated to. |
+| **Message** | [ForgeMap] on '{0}' has no effect: {1} |
 
-`[ForgeMap]` only affects properties and fields on the **destination type**, not the source type. If you put it on a source type member, it is silently ignored.
-
-**Fix:** Move the `[ForgeMap]` attribute from the source type to the destination type property.
+`[ForgeMap]` works on both sides of a mapping. On a **destination** member it names the source member to read. On a **source** member it renames the member's lookup key and carries `DefaultValue`, `IgnoreIfNull`, `ShareReference`, and `Condition`. FKF527 is emitted only when the attribute's type isn't the source or destination of any forge method, so it can't do anything.
 
 ```csharp
-// Wrong — FKF527: [ForgeMap] on source type member
-public class Person
-{
-    [ForgeMap("FullName")]
-    public string Name { get; set; }
-}
+// Both of these work — no FKF527
+public class Person    { [ForgeMap("FullName")] public string Name { get; set; } = ""; }   // source side: key renamed
+public class PersonDto { public string FullName { get; set; } = ""; }
 
-public class PersonDto { public string FullName { get; set; } }
+public class Order     { public string Name { get; set; } = ""; }
+public class OrderDto  { [ForgeMap("Name")] public string Title { get; set; } = ""; }   // destination side
 
-// Correct
-public class Person { public string Name { get; set; } }
-
-public class PersonDto
-{
-    [ForgeMap("Name")]
-    public string FullName { get; set; }
-}
+// FKF527 — Draft isn't mapped from or to by any forge method
+public class Draft { [ForgeMap("Other")] public string Name { get; set; } = ""; }
 ```
 
-### FKF528 — [ForgeIgnore] on source type member
+### FKF528 — [ForgeIgnore] has no effect
 
 | | |
 |--|--|
 | **Severity** | Warning |
 | **Category** | FreakyKit.Forge.MemberMatching |
-| **Message** | [ForgeIgnore] on '{0}' has no effect. [ForgeIgnore] is meant for destination type members. This attribute only takes effect when applied to the actual destination type being generated to. |
+| **Message** | [ForgeIgnore] on '{0}' has no effect: {1} |
 
-`[ForgeIgnore]` only affects properties and fields on the **destination type**. If you put it on a source type member, it has no effect.
+`[ForgeIgnore]` excludes a member on the side(s) given by `Side` (default `Both`). On a source type it stops the member from being read — including as a step in a flattening path. On a destination type it stops the member from being assigned. FKF528 is emitted when that can't happen:
 
-**Fix:** Move the `[ForgeIgnore]` attribute from the source type to the destination type property.
+- the type isn't the source or destination of any forge method, or
+- `Side = Source` on a type that is only ever a destination, or `Side = Destination` on a type that is only ever a source.
+
+A type reached through a flattening path counts as a source: with `AllowFlattening = true`, every type reachable by property navigation from the method's source type (up to the 10-level limit) is read by the generated code, so `[ForgeIgnore]` on `Address.City` is not reported when it stops `Address.City` from being flattened into `AddressCity`.
 
 ```csharp
-// Wrong — FKF528: [ForgeIgnore] on source type member
-public class Person
-{
-    [ForgeIgnore]
-    public string InternalId { get; set; }
-}
+// Works — no FKF528: Secret is never read from Person
+public class Person { [ForgeIgnore] public string Secret { get; set; } = ""; }
 
-public class PersonDto { public string InternalId { get; set; } }
-
-// Correct
-public class Person { public string InternalId { get; set; } }
-
-public class PersonDto
-{
-    [ForgeIgnore]
-    public string InternalId { get; set; }
-}
+// FKF528 — Person is only used as a source, so a destination-side ignore does nothing
+public class Person { [ForgeIgnore(Side = ForgeIgnoreSide.Destination)] public string Secret { get; set; } = ""; }
 ```
 
 ---
@@ -1553,12 +1636,48 @@ public class PersonDto
 | FKF700 | Error | Dictionary key type is not `string` — only `Dictionary<string, T>` is supported |
 | FKF701 | Error | Unsupported dictionary value type (complex types, collections) |
 | FKF702 | Error | `MissingKeyPolicy.ReturnNull` used on non-nullable destination type |
+| FKF703 | Warning | Dictionary-to-object destination member can't be set after construction (get-only or init-only) |
 
 **FKF700** fires when a forge method has a dictionary parameter or return type with a non-string key type. Only `Dictionary<string, T>` variants are supported.
 
 **FKF701** fires when the dictionary value type is a complex type that cannot be cast or parsed from the dictionary value.
 
 **FKF702** fires when `MissingKeyPolicy.ReturnNull` is used but the destination property type is non-nullable. Use `MissingKeyPolicy.UseDefault` or `MissingKeyPolicy.Skip` instead.
+
+**FKF703** fires when a dictionary-to-object method's destination has a member it can't assign. The generated method creates the object with `new T()` and then assigns each value it finds, so get-only and `init` properties (and readonly fields) can't be filled that way. The member is skipped and keeps its initial value. Give it a `set` accessor if it should come from the dictionary.
+
+```csharp
+public class Settings
+{
+    public string Theme { get; init; } = "light";   // FKF703 — stays "light"
+    public int Retries { get; set; }                 // filled from dict["Retries"]
+}
+
+[ForgeDictionary]
+public static partial Settings FromDict(Dictionary<string, object> dict);
+```
+
+---
+
+## Mapping Profiles (`[ForgeIncludes]`)
+
+| ID | Severity | Message |
+|----|----------|---------|
+| FKF533 | Error | Included class in `[ForgeIncludes]` not found |
+| FKF534 | Error | Included class not decorated with `[Forge]` |
+| FKF535 | Error | Circular `[ForgeIncludes]` detected (self-include or transitive cycle) |
+| FKF536 | Warning | No compatible method found in the included class |
+| FKF537 | Info | Local assignment shadows an inherited assignment |
+| FKF538 | Error | `[ForgeIncludes]` on a class without `[Forge]` |
+| FKF539 | Info | Inherited assignment skipped — destination member not on the consuming type |
+| FKF540 | Info | Inherited assignment skipped — constructor already provides the member |
+| FKF541 | Info | Inherited init-only assignment skipped in an update method |
+| FKF542 | Info | Inherited assignment deduplicated (diamond include) |
+| FKF543 | Warning | A compatible included method has errors — none of its assignments are inherited |
+
+**FKF543** fires on the consuming forge method when an included profile method is type-compatible but cannot be generated itself, for example because its destination is an abstract class with no viable constructor. The profile method's own errors are reported separately; fix those and the assignments are inherited again.
+
+See [attributes.md](attributes.md) for `[ForgeIncludes]` usage.
 
 ---
 
@@ -1574,6 +1693,7 @@ public class PersonDto
 | FKF805 | Error | `GenerateExpression = true` is not supported on polymorphic dispatch methods |
 | FKF806 | Error | Duplicate derived source type `{0}` in `[ForgePolymorphic]` attributes |
 | FKF807 | Error | `[ForgePolymorphic]` used on a method in a class without `[Forge]` |
+| FKF808 | Error | Invalid `[ForgePolymorphic]` arguments — the derived type is not a named type (an array, pointer, type parameter, or `null`), or the method name is `null` |
 
 Polymorphic dispatch methods generate a switch expression that dispatches to other forge methods based on the runtime type of the source parameter. The method itself performs no property mapping — it is pure dispatch. The default arm always throws `InvalidOperationException`.
 

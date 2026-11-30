@@ -410,6 +410,10 @@ public static partial class PersonForges
 {
     public static partial PersonDto ToDto(Person source);
 
+    // Hooks: declare, then implement
+    static partial void OnBeforeToDto(Person source);
+    static partial void OnAfterToDto(Person source, PersonDto result);
+
     static partial void OnBeforeToDto(Person source) { /* ... */ }
     static partial void OnAfterToDto(Person source, PersonDto result) { /* ... */ }
 }
@@ -661,7 +665,7 @@ public class Dest
 
 ## Migration Checklist
 
-- [ ] **Install packages**: Add `FreakyKit.Forge.Generator` and `FreakyKit.Forge.Analyzers`
+- [ ] **Install packages**: Add `FreakyKit.Forge.Generator` (it brings `FreakyKit.Forge.Analyzers`; on 1.5.0 and earlier add both)
 - [ ] **Remove Mapperly**: Uninstall `Riok.Mapperly`
 - [ ] **Convert mapper classes**: Change `[Mapper] partial class` to `[Forge] static partial class`
 - [ ] **Make methods static**: All forge methods must be `static partial`

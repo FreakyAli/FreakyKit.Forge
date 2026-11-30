@@ -25,7 +25,7 @@ public sealed class ForgeMapTests : AnalyzerTestBase
 
         AssertNotContainsDiagnostic(source, "FKF100");
         AssertNotContainsDiagnostic(source, "FKF101");
-        AssertNotContainsDiagnostic(source, "FKF200");
+        AssertToolchainNotContainsDiagnostic(source, "FKF200");
     }
 
     [Fact]
@@ -48,7 +48,7 @@ public sealed class ForgeMapTests : AnalyzerTestBase
 
         AssertNotContainsDiagnostic(source, "FKF100");
         AssertNotContainsDiagnostic(source, "FKF101");
-        AssertNotContainsDiagnostic(source, "FKF200");
+        AssertToolchainNotContainsDiagnostic(source, "FKF200");
     }
 
     [Fact]
@@ -71,7 +71,7 @@ public sealed class ForgeMapTests : AnalyzerTestBase
 
         AssertNotContainsDiagnostic(source, "FKF100");
         AssertNotContainsDiagnostic(source, "FKF101");
-        AssertNotContainsDiagnostic(source, "FKF200");
+        AssertToolchainNotContainsDiagnostic(source, "FKF200");
     }
 
     [Fact]
@@ -96,7 +96,7 @@ public sealed class ForgeMapTests : AnalyzerTestBase
             }
             """;
 
-        AssertContainsDiagnostic(source, "FKF105");
+        AssertToolchainContainsDiagnostic(source, "FKF105");
     }
 
     [Fact]
@@ -117,6 +117,6 @@ public sealed class ForgeMapTests : AnalyzerTestBase
             }
             """;
 
-        AssertContainsDiagnostic(source, "FKF200");
+        AssertToolchainContainsDiagnostic(source, "FKF200");
     }
 }
