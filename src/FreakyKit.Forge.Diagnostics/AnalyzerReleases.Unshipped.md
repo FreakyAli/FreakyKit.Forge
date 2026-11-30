@@ -31,6 +31,7 @@ FKF109 | FreakyKit.Forge.MemberMatching | Warning | Member both ignored and expl
 FKF110 | FreakyKit.Forge.MemberMatching | Error | Strict: destination member missing source
 FKF111 | FreakyKit.Forge.MemberMatching | Error | Strict: source member unused
 FKF112 | FreakyKit.Forge.MemberMatching | Warning | ForgeMap target is the member's own name
+FKF113 | FreakyKit.Forge.MemberMatching | Info | Member not accessible to generated code
 FKF200 | FreakyKit.Forge.TypeSafety | Error | Incompatible member types
 FKF201 | FreakyKit.Forge.TypeSafety | Warning | Nullable value type to non-nullable mapping
 FKF202 | FreakyKit.Forge.TypeSafety | Info | Nullable mapping applied
@@ -68,6 +69,7 @@ FKF510 | FreakyKit.Forge.MemberMatching | Error | Condition method not found
 FKF511 | FreakyKit.Forge.MemberMatching | Error | Condition method has invalid signature
 FKF512 | FreakyKit.Forge.MemberMatching | Error | Condition method not accessible
 FKF513 | FreakyKit.Forge.MemberMatching | Warning | Condition method shadowed by included class
+FKF514 | FreakyKit.Forge.TypeSafety | Warning | Expression property not generated
 FKF520 | FreakyKit.Forge.Nested | Error | Included forge class not found
 FKF521 | FreakyKit.Forge.Nested | Error | Included class is not a forge class
 FKF522 | FreakyKit.Forge.Nested | Error | Circular forge class includes detected

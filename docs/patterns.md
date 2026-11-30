@@ -232,6 +232,8 @@ var dtos = await dbContext.People
     .ToListAsync();
 ```
 
+Nested forge methods are inlined into the expression, so keep them in the same forge class — a nested method from a `[ForgeUses]` class can't be inlined, and that member is left out of the projection (FKF506). Members dropped inside an inlined nested method are reported with their full path, e.g. `Address.Zip`.
+
 ---
 
 ## 11. Before/After Hooks

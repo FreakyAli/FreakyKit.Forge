@@ -13,7 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - FKF533–FKF542 diagnostics for `[ForgeIncludes]` validation and merge feedback (not found, not forge, circular, no compatible method, shadowed, missing [Forge], dest member not found, constructor overlap, init-only in update, diamond dedup)
 - `[ForgePolymorphic]` attribute for derived type dispatch via switch expressions
 - FKF800–FKF807 diagnostics for polymorphic mapping validation
-- Diagnostics for cases the generator previously skipped silently: FKF021 (`[ForgeMethod]` on an invalid method shape), FKF204 (unsupported source/destination type, e.g. array ↔ object), FKF543 (included profile method has errors, so nothing is inherited), FKF544 (flattening name match with a type mismatch), FKF808 (invalid `[ForgePolymorphic]` arguments)
+- Diagnostics for cases the generator previously skipped silently: FKF021 (`[ForgeMethod]` on an invalid method shape), FKF204 (unsupported source/destination type, e.g. array ↔ object), FKF543 (included profile method has errors, so nothing is inherited), FKF544 (flattening name match with a type mismatch), FKF808 (invalid `[ForgePolymorphic]` arguments), FKF113 (private/protected member with a same-named counterpart is not accessible to generated code), FKF514 (`GenerateExpression = true` but no expression property generated — collection/dictionary methods, or every member excluded)
+- FKF506 now reports members dropped while inlining nested forge methods into an expression property, with the full member path (e.g. `Address.Zip`) and a specific reason; previously these were dropped silently. FKF506/FKF508/FKF509 from expression inlining now carry the forge method's source location
 - Code fix providers: FKF109 (remove conflicting `[ForgeMap]`), FKF112 (remove self-referencing `[ForgeMap]`), FKF524/FKF525/FKF526/FKF538 (add missing `[Forge]` to class)
 - Migration guides: [AutoMapper](docs/migrate-from-automapper.md), [Mapperly](docs/migrate-from-mapperly.md), [Mapster](docs/migrate-from-mapster.md), [Facet](docs/migrate-from-facet.md)
 - 6 new sample demos: dictionary mapping, expression projection, strict mapping, ForgeUses cross-class sharing, conditional mapping, ShareReference
@@ -22,6 +23,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Analyzer now applies the generator's accessibility rules to accessors: a destination with `private set`/`protected set` (or `internal set` from another assembly) is reported as read-only (FKF107) instead of being treated as mapped, and counts as non-settable for FKF041. Internal getters from another assembly now trigger FKF108. FKF107/FKF108 messages updated to say "accessible to the generated code"
+- Expression projections: a guarded nested-object member (`IgnoreIfNull`, `IgnoreIfDefault`, `Condition`) inside an inlined nested forge method was inlined unconditionally, diverging from the imperative method. It is now excluded with FKF506, matching top-level behavior
 - `IsInitOnlyMember` now walks the inheritance chain — previously, init-only properties inherited from a base type were not detected, causing invalid generated code (`CS8852`)
 
 ## [1.5.0] - 2026-07-30

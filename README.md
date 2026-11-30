@@ -96,7 +96,7 @@ For most projects, add two packages:
 </ItemGroup>
 ```
 
-`Generator` writes your mapping bodies at compile time. `Analyzers` gives you 102 build-time diagnostics. Both automatically pull in the core `FreakyKit.Forge` attributes package — you never need to add it separately.
+`Generator` writes your mapping bodies at compile time. `Analyzers` gives you 104 build-time diagnostics. Both automatically pull in the core `FreakyKit.Forge` attributes package — you never need to add it separately.
 
 See the [full installation guide](docs/installation.md) for lightweight setups, the optional conventions package, local development without NuGet, and custom Roslyn tooling.
 
@@ -139,7 +139,7 @@ For the complete Forge glossary with examples, see the [Key Terms section in att
 - **Before/after hooks** — run custom logic before or after mapping via partial methods
 - **Implicit and explicit modes** — control which methods get generated
 - **Strict mapping (drift detection)** — opt-in error-level diagnostics when source/destination types drift apart
-- **Rich diagnostics** — 102 diagnostics across 9 categories guide you at build time
+- **Rich diagnostics** — 104 diagnostics across 9 categories guide you at build time
 - **Circular forge detection** — detects and reports circular dependencies in nested forge methods at compile time
 - **Top-level collection projection** — declare a `List<Dest> ToList(List<Source> source)` method and the generator produces the LINQ projection automatically
 - **Top-level dictionary projection** — declare a `Dictionary<string, Dest> ToDict(Dictionary<string, Source> source)` method and the generator produces an efficient `foreach`-based conversion
@@ -745,12 +745,13 @@ See [docs/diagnostics.md](docs/diagnostics.md) for the full diagnostics referenc
 | FKF104 | Error | ForgeMap target not found |
 | FKF105 | Warning | Duplicate ForgeMap target |
 | FKF106 | Info | Flattened mapping applied |
-| FKF107 | Info | Read-only destination member skipped |
-| FKF108 | Info | Write-only source member skipped |
+| FKF107 | Info | Read-only destination member skipped (no setter, or `private set`) |
+| FKF108 | Info | Source member skipped (no getter, or inaccessible getter) |
 | FKF109 | Warning | Member both ignored and explicitly mapped |
 | FKF110 | Error | Strict: destination member missing source |
 | FKF111 | Error | Strict: source member unused |
 | FKF112 | Warning | ForgeMap target is the member's own name |
+| FKF113 | Info | Member not accessible to generated code (private/protected) |
 | FKF200 | Error | Incompatible member types |
 | FKF201 | Warning | Nullable value type to non-nullable mapping |
 | FKF202 | Info | Nullable mapping applied |
@@ -784,6 +785,7 @@ See [docs/diagnostics.md](docs/diagnostics.md) for the full diagnostics referenc
 | FKF507 | Error | Circular nested forge in expression property |
 | FKF508 | Warning | Deep nested-forge inlining (>4 levels) |
 | FKF509 | Error | Expression nesting depth limit exceeded (≥7 levels) |
+| FKF514 | Warning | `GenerateExpression` set but no expression property generated |
 | FKF510 | Error | Condition method not found |
 | FKF511 | Error | Condition method has invalid signature |
 | FKF512 | Error | Condition method not accessible |

@@ -30,6 +30,7 @@ public sealed class ForgeAnalyzer : DiagnosticAnalyzer
             ForgeDiagnostics.PrivateVisibilityEnabled,
             ForgeDiagnostics.ForgeMethodDeclaresBody,
             ForgeDiagnostics.ForgeMethodInvalidShape,
+            ForgeDiagnostics.MemberNotAccessible,
             ForgeDiagnostics.ForgeMethodNameOverloaded,
             ForgeDiagnostics.UpdateModeActivated,
             ForgeDiagnostics.UpdateDestinationNoSettableMembers,
@@ -75,6 +76,7 @@ public sealed class ForgeAnalyzer : DiagnosticAnalyzer
             ForgeDiagnostics.ExpressionMemberExcluded,
             ForgeDiagnostics.ExpressionNestedCycle,
             ForgeDiagnostics.ExpressionDeepNesting,
+            ForgeDiagnostics.ExpressionPropertyNotGenerated,
             ForgeDiagnostics.SameTypeCollectionShared,
             ForgeDiagnostics.SameTypeReferenceShared,
             ForgeDiagnostics.ShareReferenceConflict,
@@ -510,7 +512,7 @@ public sealed class ForgeAnalyzer : DiagnosticAnalyzer
                         var effectiveKey = (mapName ?? prop.Name).ToLowerInvariant();
                         if (effectiveKey == kvp.Key)
                         {
-                            isWritable = prop.SetMethod != null && !prop.SetMethod.IsInitOnly;
+                            isWritable = prop.SetMethod != null && !prop.SetMethod.IsInitOnly && IsMemberAccessibleFromStaticContext(prop.SetMethod, forgeAssembly);
                             break;
                         }
                     }
@@ -903,7 +905,7 @@ public sealed class ForgeAnalyzer : DiagnosticAnalyzer
             var destMember = destKvp.Value;
 
             // FKF107: read-only destination member that has a matching source member
-            if (IsReadOnlyDestMember(destType, key, isUpdate))
+            if (IsReadOnlyDestMember(destType, key, isUpdate, forgeClass.ContainingAssembly))
             {
                 if (sourceMembers.ContainsKey(key))
                 {
@@ -1194,7 +1196,7 @@ public sealed class ForgeAnalyzer : DiagnosticAnalyzer
                     }
 
                     // FKF108: source member getter absent or inaccessible to generated code
-                    if (isSourceSide && !IsGetterAccessible(prop))
+                    if (isSourceSide && !IsGetterAccessible(prop, forgeAssembly))
                     {
                         if (isDeclaredType)
                         {
@@ -1332,16 +1334,11 @@ public sealed class ForgeAnalyzer : DiagnosticAnalyzer
         return result;
     }
 
-    // Generated code lives in the same assembly but is not a subclass of the source type,
-    // so private/protected/private-protected getters are all off-limits.
-    private static bool IsGetterAccessible(IPropertySymbol prop)
-    {
-        if (prop.GetMethod == null) return false;
-        var acc = prop.GetMethod.DeclaredAccessibility;
-        return acc == Accessibility.Public
-            || acc == Accessibility.Internal
-            || acc == Accessibility.ProtectedOrInternal;
-    }
+    // Generated code lives in the forge assembly but is not a subclass of the source type,
+    // so private/protected/private-protected getters (and internal getters from other assemblies)
+    // are all off-limits. Mirrors the generator's accessibility rules.
+    private static bool IsGetterAccessible(IPropertySymbol prop, IAssemblySymbol? forgeAssembly)
+        => prop.GetMethod != null && IsMemberAccessibleFromStaticContext(prop.GetMethod, forgeAssembly);
 
     private static bool IsNullableValueType(ITypeSymbol type) =>
         type.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T;
@@ -1418,7 +1415,12 @@ public sealed class ForgeAnalyzer : DiagnosticAnalyzer
         return false;
     }
 
-    private static bool IsReadOnlyDestMember(INamedTypeSymbol destType, string keyLower, bool isUpdate = false)
+    /// <summary>
+    /// True when the generated code cannot assign the destination member: no setter, a setter that is
+    /// not accessible from the forge class (e.g. <c>private set</c>), a readonly/const field, or an
+    /// init-only setter in an update method.
+    /// </summary>
+    private static bool IsReadOnlyDestMember(INamedTypeSymbol destType, string keyLower, bool isUpdate = false, IAssemblySymbol? forgeAssembly = null)
     {
         foreach (var member in destType.GetMembers())
         {
@@ -1432,6 +1434,7 @@ public sealed class ForgeAnalyzer : DiagnosticAnalyzer
                 if (effectiveKey == keyLower)
                 {
                     if (prop.SetMethod == null) return true;
+                    if (!IsMemberAccessibleFromStaticContext(prop.SetMethod, forgeAssembly)) return true;
                     // Init-only: read-only for update methods, writable for create methods (via object initializer)
                     if (prop.SetMethod.IsInitOnly) return isUpdate;
                     return false;

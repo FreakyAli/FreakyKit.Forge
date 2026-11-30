@@ -108,8 +108,16 @@ in these cases. The imperative method still maps the member normally.
 | Non-translatable collection materializer | `HashSet`, `ImmutableArray`, `ImmutableList`, `ImmutableHashSet`, `ReadOnlyCollection` — EF translates only `.ToList()` and `.ToArray()`. Map the collection imperatively or change the destination type to `List<T>` / `T[]`. |
 | Before/after hooks | Hooks invoke arbitrary side-effectful methods which don't exist in expression trees. **FKF505** fires once per method when hooks coexist with `GenerateExpression = true`. The hooks still run when the imperative method is called. |
 
-If every member of a method is excluded (e.g. a hooks-only method), the expression property is
-suppressed entirely.
+Members of **inlined nested forge methods** follow the same rules: each one dropped from the inlined
+object initializer gets its own FKF506 with the full path (e.g. `Address.Zip`). A nested forge method
+from another forge class (`[ForgeUses]`) cannot be inlined, so that whole member is excluded — move the
+method into the same forge class to include it in the projection.
+
+If every member of a method is excluded and construction is parameterless, the projection would be an
+empty `new Dest()`, so the expression property is suppressed and **FKF514** (Warning) says why. FKF514
+also fires when `GenerateExpression = true` is set on a collection projection or dictionary mapping
+method, which don't support expression properties — put the flag on the element method instead and
+call `.Select(Forges.ToDtoExpression)`.
 
 ## Update methods
 
@@ -127,6 +135,7 @@ and blocks generation for the entire class. Drop the flag or split into a create
 | FKF507 | Error | Cycle in nested-forge inlining chain |
 | FKF508 | Warning | Inlined nesting depth exceeds four levels |
 | FKF509 | Error | Inlined nesting depth exceeds seven levels |
+| FKF514 | Warning | `GenerateExpression = true` but no expression property generated (collection/dictionary method, or every member excluded) |
 
 See [diagnostics.md](diagnostics.md) for the full diagnostic catalogue.
 

@@ -363,11 +363,11 @@ public static class ForgeDiagnostics
     public static readonly DiagnosticDescriptor ReadOnlyDestinationMember = new(
         id: "FKF107",
         title: "Read-only destination member skipped",
-        messageFormat: "Destination member '{0}.{1}' matches a source member but is read-only and cannot be assigned. Add a setter or exclude it with [ForgeIgnore].",
+        messageFormat: "Destination member '{0}.{1}' matches a source member but is read-only to the generated code and cannot be assigned. Add a public or internal setter, or exclude it with [ForgeIgnore].",
         category: Category_MemberMatching,
         defaultSeverity: DiagnosticSeverity.Info,
         isEnabledByDefault: true,
-        description: "The destination member has a matching source member but cannot be written to because it has no setter. The mapping is silently skipped.");
+        description: "The destination member has a matching source member but cannot be written by the generated code: it has no setter, its setter is not accessible (e.g. private set), it is a readonly field, or it is init-only in an update method.");
 
     /// <summary>
     /// FKF108 (Info): A source member has no getter and cannot be read from during mapping.
@@ -375,11 +375,11 @@ public static class ForgeDiagnostics
     public static readonly DiagnosticDescriptor WriteOnlySourceMember = new(
         id: "FKF108",
         title: "Write-only source member skipped",
-        messageFormat: "Source member '{0}.{1}' has no getter and cannot be read. It will not be mapped.",
+        messageFormat: "Source member '{0}.{1}' has no getter accessible to the generated code and cannot be read. It will not be mapped.",
         category: Category_MemberMatching,
         defaultSeverity: DiagnosticSeverity.Info,
         isEnabledByDefault: true,
-        description: "The source member is write-only (setter only, no getter). It cannot be read during mapping and will be excluded from member discovery.");
+        description: "The source member has no getter, or its getter is not accessible from the forge class (e.g. private or protected get). It cannot be read during mapping and is excluded from member discovery.");
 
     /// <summary>
     /// FKF109 (Warning): A member has both [ForgeIgnore] and [ForgeMap], which is a conflicting configuration.
@@ -404,6 +404,20 @@ public static class ForgeDiagnostics
         defaultSeverity: DiagnosticSeverity.Warning,
         isEnabledByDefault: true,
         description: "The [ForgeMap] attribute specifies the same name as the member itself. This is a no-op and is almost certainly a copy-paste mistake. Remove [ForgeMap] or correct the target name.");
+
+    /// <summary>
+    /// FKF113 (Info): A member has a same-named counterpart on the other side of the mapping but is not
+    /// mapped because the member itself is not accessible from the generated code (private, protected,
+    /// or internal to another assembly). Inaccessible getters/setters are reported as FKF108/FKF107.
+    /// </summary>
+    public static readonly DiagnosticDescriptor MemberNotAccessible = new(
+        id: "FKF113",
+        title: "Member not accessible to generated code",
+        messageFormat: "Member '{0}' on '{1}' is {2} and cannot be accessed by the generated code, so it is not mapped",
+        category: Category_MemberMatching,
+        defaultSeverity: DiagnosticSeverity.Info,
+        isEnabledByDefault: true,
+        description: "The generated mapping code runs in a static forge class, so it can only use public members and internal members from the same assembly. A private, protected, or other-assembly internal member is skipped even when the other side has a member with the same name. Make the member public or internal, or map it through a constructor parameter.");
 
     // ─── Strict Mapping (Drift Detection) ──────────────────────────────────────
 
@@ -826,6 +840,19 @@ public static class ForgeDiagnostics
         defaultSeverity: DiagnosticSeverity.Error,
         isEnabledByDefault: true,
         description: "Expression property nesting is limited to 7 levels to prevent unbounded source code growth and compiler errors. Restructure the mapping to use flattening or converters instead.");
+
+    /// <summary>
+    /// FKF514 (Warning): GenerateExpression = true is set but no expression property is generated —
+    /// either the method kind does not support expressions, or every member was excluded.
+    /// </summary>
+    public static readonly DiagnosticDescriptor ExpressionPropertyNotGenerated = new(
+        id: "FKF514",
+        title: "Expression property not generated",
+        messageFormat: "Forge method '{0}' has GenerateExpression = true, but no expression property is generated: {1}",
+        category: Category_TypeSafety,
+        defaultSeverity: DiagnosticSeverity.Warning,
+        isEnabledByDefault: true,
+        description: "The <MethodName>Expression property is only generated for create methods that map at least one member in a translatable way. Collection projection and dictionary mapping methods do not support expression properties, and a create method whose members are all excluded (see FKF506) would project an empty object, so its property is suppressed. Code that references the property will not compile.");
 
     /// <summary>
     /// FKF510 (Error): A condition method referenced in [ForgeMap] was not found.

@@ -640,9 +640,13 @@ var dtos = await dbContext.People
   - `IgnoreIfNull`, `IgnoreIfDefault`, and `Condition` (runtime guards have no expression-tree
     equivalent — the imperative method still applies the guard; the expression omits the member)
   - Collection materializers other than `.ToList()` / `.ToArray()` (HashSet, ImmutableArray, etc.)
+  - Nested forge methods declared in another forge class (`[ForgeUses]`) — they can't be inlined
+  - The same cases inside an inlined nested forge method — reported per member with its full path (e.g. `Address.Zip`)
 - Nested forge methods are **inlined** into the expression body (EF Core cannot translate
   `Expression.Invoke`). A cycle in the nested chain emits **FKF507** (Error). Inlining depth
   greater than four levels emits **FKF508** (Warning), and exceeding seven levels emits **FKF509** (Error).
+- Only single-object create methods get an expression property. On collection projection or dictionary
+  methods, or when every member is excluded, no property is generated and **FKF514** (Warning) is emitted.
 
 See [projections.md](projections.md) for the full coverage matrix and translation reference.
 

@@ -479,7 +479,11 @@ public sealed class ForgeGenerator : IIncrementalGenerator
         // Phase 5 (expression projections): resolve nested-forge inlining.
         // Walks each GenerateExpression method's assignments and replaces nested-forge markers
         // with inlined expression bodies. Detects cycles (FKF507) and emits info for deep nesting (FKF508).
-        ResolveExpressionInlining(methodModels, diagnostics, ct);
+        var methodLocations = new Dictionary<string, Location?>();
+        for (int i = 0; i < methodModels.Count && i < methodSymbols.Count; i++)
+            methodLocations[methodModels[i].MethodName] = GetSafeLocation(methodSymbols[i]);
+        ResolveExpressionInlining(methodModels, diagnostics, ct, methodLocations);
+        ReportSkippedExpressionProperties(methodModels, methodSymbols, diagnostics);
         var inliningErrors = diagnostics.Any(d => d.Severity == DiagnosticSeverity.Error && d.Id == "FKF507");
         if (inliningErrors)
             return new ForgeClassResult(null, diagnostics, hasErrors: true);
@@ -690,10 +694,27 @@ public sealed class ForgeGenerator : IIncrementalGenerator
 
         // Collect source members
         var forgeAssembly = forgeClass.ContainingAssembly;
-        var sourceMembers = CollectMembers(sourceType, includeFields, method, diagnostics, isSourceSide: true, forgeAssembly: forgeAssembly);
+        var inaccessibleSourceMembers = new List<InaccessibleMember>();
+        var sourceMembers = CollectMembers(sourceType, includeFields, method, diagnostics, isSourceSide: true, forgeAssembly: forgeAssembly, inaccessible: inaccessibleSourceMembers);
 
         // Collect dest members (no FKF400 for dest — only source triggers it)
-        var destMembers = CollectMembers(destType, includeFields, null, null, isSourceSide: false, forgeAssembly: forgeAssembly);
+        var inaccessibleDestMembers = new List<InaccessibleMember>();
+        var destMembers = CollectMembers(destType, includeFields, null, null, isSourceSide: false, forgeAssembly: forgeAssembly, inaccessible: inaccessibleDestMembers);
+
+        // FKF113: source member has a destination counterpart but cannot be read
+        var reportedInaccessible = new HashSet<string>();
+        foreach (var skipped in inaccessibleSourceMembers)
+        {
+            if (sourceMembers.ContainsKey(skipped.Key)) continue;   // an accessible member with this key wins
+            if (!destMembers.ContainsKey(skipped.Key)) continue;    // no counterpart — nothing was lost
+            if (!reportedInaccessible.Add("s:" + skipped.Key)) continue;
+            diagnostics.Add(Diagnostic.Create(
+                ForgeDiagnostics.MemberNotAccessible,
+                GetSafeLocation(method),
+                skipped.Name,
+                sourceType.Name,
+                skipped.Reason));
+        }
 
         // Determine construction (skip for update methods)
         ConstructionModel construction;
@@ -740,12 +761,28 @@ public sealed class ForgeGenerator : IIncrementalGenerator
         var constructorUsedKeys = new HashSet<string>(
             construction.ConstructorArgs.Select(a => a.ParameterName.ToLowerInvariant()));
 
+        // FKF113: destination member has a source counterpart but cannot be written
+        // (unless a constructor parameter already provides it)
+        foreach (var skipped in inaccessibleDestMembers)
+        {
+            if (destMembers.ContainsKey(skipped.Key)) continue;
+            if (!sourceMembers.ContainsKey(skipped.Key)) continue;
+            if (constructorUsedKeys.Contains(skipped.Key) && construction.Kind == ConstructionKind.Parameterized) continue;
+            if (!reportedInaccessible.Add("d:" + skipped.Key)) continue;
+            diagnostics.Add(Diagnostic.Create(
+                ForgeDiagnostics.MemberNotAccessible,
+                GetSafeLocation(method),
+                skipped.Name,
+                destType.Name,
+                skipped.Reason));
+        }
+
         foreach (var destKvp in destMembers)
         {
             var key = destKvp.Key;
             var destMember = destKvp.Value;
 
-            // Skip if used in constructor
+            // Not a skip: the value is already supplied through the matching constructor argument
             if (constructorUsedKeys.Contains(key) &&
                 construction.Kind == ConstructionKind.Parameterized)
                 continue;
@@ -1954,6 +1991,8 @@ public sealed class ForgeGenerator : IIncrementalGenerator
         {
             foreach (var includedFqn in includedForgeClasses)
             {
+                // Unreachable in practice: [ForgeUses] validation already resolved this FQN with the
+                // same lookup and reported FKF520 (dropping it) if resolution failed.
                 var includedClass = compilation.GetTypeByMetadataName(includedFqn) as INamedTypeSymbol;
                 if (includedClass == null) continue;
                 foreach (var m in includedClass.GetMembers().OfType<IMethodSymbol>())
@@ -2367,7 +2406,8 @@ public sealed class ForgeGenerator : IIncrementalGenerator
     private static void ResolveExpressionInlining(
         List<ForgeMethodModel> methodModels,
         List<Diagnostic> diagnostics,
-        System.Threading.CancellationToken ct)
+        System.Threading.CancellationToken ct,
+        IReadOnlyDictionary<string, Location?>? methodLocations = null)
     {
         var lookup = methodModels.ToDictionary(m => m.MethodName, m => m);
 
@@ -2376,6 +2416,9 @@ public sealed class ForgeGenerator : IIncrementalGenerator
             var method = methodModels[methodIndex];
             if (!method.GenerateExpression) continue;
             ct.ThrowIfCancellationRequested();
+
+            Location? methodLocation = null;
+            methodLocations?.TryGetValue(method.MethodName, out methodLocation);
 
             int maxDepth = 0;
             var updatedAssignments = new List<MemberAssignmentModel>();
@@ -2403,7 +2446,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
                     {
                         diagnostics.Add(Diagnostic.Create(
                             ForgeDiagnostics.ExpressionMemberExcluded,
-                            location: null,
+                            location: methodLocation,
                             assignment.DestMemberName,
                             "IgnoreIfNull has no equivalent in expression trees"));
                     }
@@ -2420,7 +2463,10 @@ public sealed class ForgeGenerator : IIncrementalGenerator
                         depth: 1,
                         diagnostics: diagnostics,
                         outerMethodName: method.MethodName,
-                        maxDepth: ref maxDepth);
+                        memberPath: assignment.DestMemberName,
+                        location: methodLocation,
+                        maxDepth: ref maxDepth,
+                        failureReason: out var inlineFailure);
 
                     updated = assignment.WithExpressionAssignment(inlined);
                     anyUpdated = true;
@@ -2430,9 +2476,9 @@ public sealed class ForgeGenerator : IIncrementalGenerator
                     {
                         diagnostics.Add(Diagnostic.Create(
                             ForgeDiagnostics.ExpressionMemberExcluded,
-                            location: null,
+                            location: methodLocation,
                             assignment.DestMemberName,
-                            $"Nested forge method '{assignment.NestedForgeMethodName}' could not be inlined into the expression tree"));
+                            inlineFailure ?? $"Nested forge method '{assignment.NestedForgeMethodName}' could not be inlined into the expression tree"));
                     }
                 }
                 // Collection with nested-forge element conversion: inline the per-element body
@@ -2454,7 +2500,10 @@ public sealed class ForgeGenerator : IIncrementalGenerator
                         depth: 1,
                         diagnostics: diagnostics,
                         outerMethodName: method.MethodName,
-                        maxDepth: ref maxDepth);
+                        memberPath: assignment.DestMemberName + "[]",
+                        location: methodLocation,
+                        maxDepth: ref maxDepth,
+                        failureReason: out var elementFailure);
 
                     if (elementBody == null)
                     {
@@ -2463,9 +2512,9 @@ public sealed class ForgeGenerator : IIncrementalGenerator
 
                         diagnostics.Add(Diagnostic.Create(
                             ForgeDiagnostics.ExpressionMemberExcluded,
-                            location: null,
+                            location: methodLocation,
                             assignment.DestMemberName,
-                            $"Collection element forge method '{assignment.CollectionElementForgeMethod}' could not be inlined into the expression tree"));
+                            elementFailure ?? $"Collection element forge method '{assignment.CollectionElementForgeMethod}' could not be inlined into the expression tree"));
                     }
                     else
                     {
@@ -2490,7 +2539,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
             {
                 diagnostics.Add(Diagnostic.Create(
                     ForgeDiagnostics.ExpressionNestingDepthLimitExceeded,
-                    location: null,
+                    location: methodLocation,
                     method.MethodName,
                     maxDepth));
             }
@@ -2498,7 +2547,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
             {
                 diagnostics.Add(Diagnostic.Create(
                     ForgeDiagnostics.ExpressionDeepNesting,
-                    location: null,
+                    location: methodLocation,
                     method.MethodName,
                     maxDepth));
             }
@@ -2533,7 +2582,9 @@ public sealed class ForgeGenerator : IIncrementalGenerator
     /// <summary>
     /// Recursively inlines a nested forge method's expression body into the outer expression.
     /// Substitutes the nested method's source parameter name with the outer accessor expression.
-    /// Returns null if a cycle is detected, the nested method is untranslatable, or no members survive.
+    /// Returns null (with <paramref name="failureReason"/> set) when the nested method cannot be
+    /// inlined at all. Individual members of the nested method that cannot be inlined are dropped
+    /// from its object initializer and each is reported as FKF506 using its full member path.
     /// </summary>
     private static string? InlineNestedExpression(
         string nestedMethodName,
@@ -2544,19 +2595,34 @@ public sealed class ForgeGenerator : IIncrementalGenerator
         int depth,
         List<Diagnostic> diagnostics,
         string outerMethodName,
-        ref int maxDepth)
+        string memberPath,
+        Location? location,
+        ref int maxDepth,
+        out string? failureReason)
     {
-        if (!lookup.TryGetValue(nestedMethodName, out var nested))
-            return null;
+        failureReason = null;
 
-        if (nested.MethodKind != ForgeMethodKind.Create) return null;
+        if (!lookup.TryGetValue(nestedMethodName, out var nested))
+        {
+            failureReason = $"nested forge method '{nestedMethodName}' is declared in another forge class and cannot be inlined into the expression tree";
+            return null;
+        }
+
+        if (nested.MethodKind != ForgeMethodKind.Create)
+        {
+            failureReason = $"nested forge method '{nestedMethodName}' is not a create method and cannot be inlined into the expression tree";
+            return null;
+        }
 
         // Track maximum depth reached before checking limit
         if (depth > maxDepth) maxDepth = depth;
 
-        // Prevent exceeding expression nesting depth limit
+        // Prevent exceeding expression nesting depth limit (FKF509 is reported by the caller)
         if (depth >= ExpressionNestingErrorThreshold)
+        {
+            failureReason = $"the expression nesting depth limit ({ExpressionNestingErrorThreshold}) was reached";
             return null;
+        }
 
         visitedChain.Add(nestedMethodName);
         try
@@ -2566,13 +2632,17 @@ public sealed class ForgeGenerator : IIncrementalGenerator
             if (nested.Construction.Kind == ConstructionKind.Parameterized)
             {
                 if (nested.Construction.ConstructorArgs.Any(a => a.ExpressionAssignment == null))
+                {
+                    failureReason = $"a constructor argument of '{nested.DestTypeShortName}' has no expression-tree form";
                     return null;
+                }
                 ctorArgs = string.Join(", ",
                     nested.Construction.ConstructorArgs.Select(a =>
                         SubstituteParam(a.ExpressionAssignment!, nested.SourceParameterName, outerAccessor)));
             }
             else if (nested.Construction.Kind != ConstructionKind.Parameterless)
             {
+                failureReason = $"'{nested.DestTypeShortName}' cannot be constructed inside an expression tree";
                 return null;
             }
 
@@ -2586,8 +2656,18 @@ public sealed class ForgeGenerator : IIncrementalGenerator
                 if (ctorParamNames.Contains(a.DestMemberName.ToLowerInvariant()))
                     continue;
 
+                var innerPath = $"{memberPath}.{a.DestMemberName}";
                 string? piece;
-                if (a.NestedForgeMethodName != null && a.NestedForgeSourceAccessor != null)
+                string? dropReason = null;
+
+                if (a.IgnoreIfNull || a.IgnoreIfDefault || a.ConditionMethodName != null)
+                {
+                    // Guards have no expression-tree equivalent. Inlining the member unconditionally
+                    // would diverge from the imperative method, so it is excluded instead.
+                    piece = null;
+                    dropReason = "IgnoreIfNull, IgnoreIfDefault, or Condition has no equivalent in expression trees";
+                }
+                else if (a.NestedForgeMethodName != null && a.NestedForgeSourceAccessor != null)
                 {
                     var subAccessor = SubstituteParam(a.NestedForgeSourceAccessor, nested.SourceParameterName, outerAccessor);
                     piece = InlineNestedExpression(
@@ -2599,18 +2679,36 @@ public sealed class ForgeGenerator : IIncrementalGenerator
                         depth + 1,
                         diagnostics,
                         outerMethodName,
-                        ref maxDepth);
+                        innerPath,
+                        location,
+                        ref maxDepth,
+                        out dropReason);
                 }
                 else if (a.ExpressionAssignment != null)
                 {
                     piece = SubstituteParam(a.ExpressionAssignment, nested.SourceParameterName, outerAccessor);
                 }
+                else if (a.CollectionElementForgeMethod != null)
+                {
+                    piece = null;
+                    dropReason = "collections with nested-forge elements are only inlined for top-level members of an expression";
+                }
                 else
                 {
-                    continue;
+                    piece = null;
+                    dropReason = "its mapping (for example a [ForgeConverter] call or a non-translatable collection materializer) has no expression-tree form";
                 }
 
-                if (piece == null) continue;
+                if (piece == null)
+                {
+                    // FKF506: member dropped from the nested object initializer
+                    diagnostics.Add(Diagnostic.Create(
+                        ForgeDiagnostics.ExpressionMemberExcluded,
+                        location,
+                        innerPath,
+                        dropReason ?? "it could not be inlined into the expression tree"));
+                    continue;
+                }
                 bodyEntries.Add($"{a.DestMemberName} = {piece}");
             }
 
@@ -3314,6 +3412,55 @@ public sealed class ForgeGenerator : IIncrementalGenerator
     /// the property is suppressed entirely when construction cannot be expressed translatably or when
     /// no members qualify (and there are no constructor args).
     /// </summary>
+    /// <summary>
+    /// True when a create method's expression property would be <c>new Dest()</c> with nothing mapped:
+    /// parameterless construction and no translatable, non-constructor member assignments.
+    /// Shared by codegen (suppression) and extraction (FKF514) so the two cannot drift.
+    /// </summary>
+    private static bool IsEmptyParameterlessExpression(ForgeMethodModel method)
+    {
+        if (method.Construction.Kind != ConstructionKind.Parameterless) return false;
+        var ctorParamNames = new HashSet<string>(
+            method.Construction.ConstructorArgs.Select(a => a.ParameterName.ToLowerInvariant()));
+        return !method.Assignments.Any(a =>
+            a.ExpressionAssignment != null && !ctorParamNames.Contains(a.DestMemberName.ToLowerInvariant()));
+    }
+
+    /// <summary>
+    /// FKF514: report every method with GenerateExpression = true whose expression property will not be
+    /// generated. Update methods (FKF504) and polymorphic dispatch (FKF805) have their own diagnostics.
+    /// </summary>
+    private static void ReportSkippedExpressionProperties(
+        List<ForgeMethodModel> methodModels,
+        List<IMethodSymbol> methodSymbols,
+        List<Diagnostic> diagnostics)
+    {
+        for (int i = 0; i < methodModels.Count && i < methodSymbols.Count; i++)
+        {
+            var model = methodModels[i];
+            var symbol = methodSymbols[i];
+            var attr = GetForgeAttribute(symbol);
+            if (attr == null || !GetBoolNamedArg(attr, "GenerateExpression")) continue;
+
+            string? reason = model.MethodKind switch
+            {
+                ForgeMethodKind.CollectionProject => "collection projection methods do not support expression properties; generate the expression on the element method and use .Select(ElementExpression) instead",
+                ForgeMethodKind.DictionaryProject or ForgeMethodKind.DictionaryToObject or ForgeMethodKind.ObjectToDictionary
+                    => "dictionary mapping methods do not support expression properties",
+                ForgeMethodKind.Create when model.GenerateExpression && IsEmptyParameterlessExpression(model)
+                    => "no member could be expressed in an expression tree (see FKF506), so the projection would be empty",
+                _ => null
+            };
+            if (reason == null) continue;
+
+            diagnostics.Add(Diagnostic.Create(
+                ForgeDiagnostics.ExpressionPropertyNotGenerated,
+                GetSafeLocation(symbol),
+                model.MethodName,
+                reason));
+        }
+    }
+
     private static void GenerateExpressionProperty(StringBuilder sb, ForgeMethodModel method, string indent)
     {
         // Update methods can never produce an expression (no return value).
@@ -3322,7 +3469,9 @@ public sealed class ForgeGenerator : IIncrementalGenerator
 
         // Parameterized constructors are translatable only if every arg has a translatable form.
         // If any constructor arg lacks ExpressionAssignment, suppress the expression property
-        // (we can't partially construct).
+        // (we can't partially construct). Currently unreachable: both ConstructorArgModel sites in
+        // DetermineConstruction always set expressionAssignment. If a new ctor-arg path can leave it
+        // null, report it at extraction time (see ReportSkippedExpressionProperties / FKF514).
         string ctorArgs = "";
         if (method.Construction.Kind == ConstructionKind.Parameterized)
         {
@@ -3348,10 +3497,9 @@ public sealed class ForgeGenerator : IIncrementalGenerator
             method.Construction.ConstructorArgs.Select(a => a.ParameterName.ToLowerInvariant()));
         emittable = emittable.Where(a => !ctorParamNames.Contains(a.DestMemberName.ToLowerInvariant())).ToList();
 
-        // If construction is parameterless and there are no member assignments, the expression is just
-        // `new Dest()` — emit it (still useful), unless there are also no constructor args (genuinely empty).
-        bool isParameterless = method.Construction.Kind == ConstructionKind.Parameterless;
-        if (isParameterless && emittable.Count == 0)
+        // Parameterless construction with no translatable members would project an empty object —
+        // suppress it. FKF514 is reported for this case by ReportSkippedExpressionProperties.
+        if (IsEmptyParameterlessExpression(method))
             return;
 
         sb.AppendLine($"{indent}/// <summary>Expression-tree projection of <see cref=\"{method.MethodName}\"/>, usable with <c>IQueryable.Select</c>. Auto-generated by FreakyKit.Forge.</summary>");
@@ -3399,13 +3547,61 @@ public sealed class ForgeGenerator : IIncrementalGenerator
         }
     }
 
+    /// <summary>
+    /// A member skipped by <see cref="CollectMembers"/> because the member itself is not
+    /// accessible from the generated code (inaccessible getters/setters are FKF108/FKF107). Reported as FKF113 only when the other side of the
+    /// mapping has a member with the same key, so unrelated private members produce no noise.
+    /// </summary>
+    private readonly struct InaccessibleMember
+    {
+        public InaccessibleMember(string key, string name, string reason)
+        {
+            Key = key;
+            Name = name;
+            Reason = reason;
+        }
+
+        public string Key { get; }
+        public string Name { get; }
+        public string Reason { get; }
+    }
+
+    private static void RecordInaccessibleMember(
+        List<InaccessibleMember>? inaccessible,
+        ISymbol member,
+        bool includeFields,
+        bool isSourceSide,
+        IAssemblySymbol? forgeAssembly)
+    {
+        if (inaccessible == null || member.IsImplicitlyDeclared) return;
+        if (member is IPropertySymbol { IsIndexer: true }) return;
+        if (member is not IPropertySymbol && !(member is IFieldSymbol && includeFields)) return;
+        if (ShouldIgnoreMember(member, isSourceSide)) return;
+
+        var key = (GetForgeMapName(member) ?? member.Name).ToLowerInvariant();
+        inaccessible.Add(new InaccessibleMember(key, member.Name, DescribeAccessibility(member, forgeAssembly)));
+    }
+
+    private static string DescribeAccessibility(ISymbol symbol, IAssemblySymbol? forgeAssembly)
+    {
+        return symbol.DeclaredAccessibility switch
+        {
+            Accessibility.Private => "private",
+            Accessibility.Protected => "protected",
+            Accessibility.ProtectedAndInternal => "private protected",
+            Accessibility.Internal or Accessibility.ProtectedOrInternal => "internal to another assembly",
+            _ => symbol.DeclaredAccessibility.ToString().ToLowerInvariant()
+        };
+    }
+
     private static Dictionary<string, (ITypeSymbol Type, string Name, bool IsField)> CollectMembers(
         INamedTypeSymbol type,
         bool includeFields,
         IMethodSymbol? forgeMethod,
         List<Diagnostic>? diagnostics,
         bool isSourceSide = true,
-        IAssemblySymbol? forgeAssembly = null)
+        IAssemblySymbol? forgeAssembly = null,
+        List<InaccessibleMember>? inaccessible = null)
     {
         var result = new Dictionary<string, (ITypeSymbol, string, bool)>();
 
@@ -3414,11 +3610,16 @@ public sealed class ForgeGenerator : IIncrementalGenerator
             foreach (var member in currentType.GetMembers())
             {
                 if (member.IsStatic) continue;
-                if (!IsMemberAccessibleFromStaticContext(member, forgeAssembly)) continue;
+                if (!IsMemberAccessibleFromStaticContext(member, forgeAssembly))
+                {
+                    RecordInaccessibleMember(inaccessible, member, includeFields, isSourceSide, forgeAssembly);
+                    continue;
+                }
 
                 if (member is IPropertySymbol prop)
                 {
                     if (prop.IsIndexer) continue;
+                    // Missing/inaccessible getter (source) → FKF108; inaccessible setter (dest) → FKF107. Both from the analyzer.
                     if (isSourceSide && (prop.GetMethod == null || !IsMemberAccessibleFromStaticContext(prop.GetMethod, forgeAssembly))) continue;
                     if (!isSourceSide && prop.SetMethod != null && !IsMemberAccessibleFromStaticContext(prop.SetMethod, forgeAssembly)) continue;
                     if (ShouldIgnoreMember(prop, isSourceSide)) continue;
@@ -5472,6 +5673,8 @@ public sealed class ForgeGenerator : IIncrementalGenerator
 
         foreach (var profileFqn in includedProfileFqns)
         {
+            // Unreachable in practice: every profile FQN was resolved with this same lookup during
+            // [ForgeIncludes] validation, which reports FKF533 and drops it if resolution fails.
             var profileSymbol = compilation.GetTypeByMetadataName(profileFqn);
             if (profileSymbol == null) continue;
 

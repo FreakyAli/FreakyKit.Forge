@@ -483,4 +483,126 @@ public sealed class NewMemberDiagnosticsTests : AnalyzerTestBase
             """;
         AssertNotContainsDiagnostic(source, "FKF108");
     }
+
+    // ─── Accessor accessibility parity with the generator ────────────────────
+
+    [Fact]
+    public void FKF107_PrivateSetterDestMember_EmitsInfo()
+    {
+        // The generator cannot call a private setter, so the member is effectively read-only.
+        const string source = """
+            using FreakyKit.Forge;
+            namespace TestNs
+            {
+                public class Source { public string Name { get; set; } = ""; public int Age { get; set; } }
+                public class Dest   { public string Name { get; private set; } = ""; public int Age { get; set; } }
+                [Forge]
+                public static partial class MyForges
+                {
+                    public static partial Dest ToDest(Source source);
+                }
+            }
+            """;
+        AssertContainsDiagnostic(source, "FKF107");
+    }
+
+    [Fact]
+    public void FKF107_ProtectedSetterDestMember_EmitsInfo()
+    {
+        const string source = """
+            using FreakyKit.Forge;
+            namespace TestNs
+            {
+                public class Source { public string Name { get; set; } = ""; public int Age { get; set; } }
+                public class Dest   { public string Name { get; protected set; } = ""; public int Age { get; set; } }
+                [Forge]
+                public static partial class MyForges
+                {
+                    public static partial Dest ToDest(Source source);
+                }
+            }
+            """;
+        AssertContainsDiagnostic(source, "FKF107");
+    }
+
+    [Fact]
+    public void FKF107_InternalSetterSameAssembly_NoInfo()
+    {
+        const string source = """
+            using FreakyKit.Forge;
+            namespace TestNs
+            {
+                public class Source { public string Name { get; set; } = ""; }
+                public class Dest   { public string Name { get; internal set; } = ""; }
+                [Forge]
+                public static partial class MyForges
+                {
+                    public static partial Dest ToDest(Source source);
+                }
+            }
+            """;
+        AssertNotContainsDiagnostic(source, "FKF107");
+    }
+
+    [Fact]
+    public void FKF107_StrictMapping_PrivateSetterDest_SameAsGetOnly()
+    {
+        // A private-setter destination behaves exactly like a get-only one: it is reported as
+        // FKF107 (read-only), not silently treated as mapped. Strict mode does not escalate
+        // read-only matches (same as for get-only properties).
+        const string source = """
+            using FreakyKit.Forge;
+            namespace TestNs
+            {
+                public class Source { public string Name { get; set; } = ""; public int Age { get; set; } }
+                public class Dest   { public string Name { get; private set; } = ""; public int Age { get; set; } }
+                [Forge]
+                public static partial class MyForges
+                {
+                    [ForgeMethod(StrictMapping = true)]
+                    public static partial Dest ToDest(Source source);
+                }
+            }
+            """;
+        AssertContainsDiagnostic(source, "FKF107");
+        AssertNotContainsDiagnostic(source, "FKF111");
+    }
+
+    [Fact]
+    public void FKF041_UpdateDestWithOnlyPrivateSetters_EmitsError()
+    {
+        const string source = """
+            using FreakyKit.Forge;
+            namespace TestNs
+            {
+                public class Source { public string Name { get; set; } = ""; }
+                public class Dest   { public string Name { get; private set; } = ""; }
+                [Forge]
+                public static partial class MyForges
+                {
+                    public static partial void Update(Source source, Dest dest);
+                }
+            }
+            """;
+        AssertContainsDiagnostic(source, "FKF041");
+    }
+
+    [Fact]
+    public void FKF108_ProtectedGetterSourceMember_EmitsInfo()
+    {
+        const string source = """
+            using FreakyKit.Forge;
+            namespace TestNs
+            {
+                public class Source { public string Name { protected get; set; } = ""; public int Age { get; set; } }
+                public class Dest   { public string Name { get; set; } = ""; public int Age { get; set; } }
+                [Forge]
+                public static partial class MyForges
+                {
+                    public static partial Dest ToDest(Source source);
+                }
+            }
+            """;
+        AssertContainsDiagnostic(source, "FKF108");
+    }
 }

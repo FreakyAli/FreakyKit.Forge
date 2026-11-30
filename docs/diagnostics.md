@@ -1,6 +1,6 @@
 # Diagnostics Reference
 
-Forge emits 102 diagnostics across 9 categories. Error-severity diagnostics block source generation entirely for the affected forge class — no partial output is emitted.
+Forge emits 104 diagnostics across 9 categories. Error-severity diagnostics block source generation entirely for the affected forge class — no partial output is emitted.
 
 **Quick terminology:** In diagnostic messages, **source** = the type you map FROM (the method parameter), **destination** = the type you map TO (the return type). A "source member" is a property on the input type; a "destination member" is a property on the output type.
 
@@ -427,9 +427,13 @@ public static partial Dest ToDest(Source source);
 |--|--|
 | **Severity** | Info |
 | **Category** | FreakyKit.Forge.MemberMatching |
-| **Message** | Destination member '{0}.{1}' matches a source member but is read-only and cannot be assigned. Add a setter or exclude it with [ForgeIgnore]. |
+| **Message** | Destination member '{0}.{1}' matches a source member but is read-only to the generated code and cannot be assigned. Add a public or internal setter, or exclude it with [ForgeIgnore]. |
 
-Emitted when a destination member matches a source member by name but has no setter (get-only property or readonly field). The mapping is silently skipped. Either add a setter to the destination member, supply the value through a constructor parameter, or exclude the member with `[ForgeIgnore]` to suppress this diagnostic.
+Emitted when a destination member matches a source member by name but the generated code cannot write it: a get-only property, a readonly field, a setter that isn't accessible from the forge class (`private set`, `protected set`, or `internal set` from another assembly), or an init-only property in an update method. Either make the setter public or internal, supply the value through a constructor parameter, or exclude the member with `[ForgeIgnore]` to suppress this diagnostic.
+
+```csharp
+public class PersonDto { public string Name { get; private set; } }  // FKF107 — setter is private
+```
 
 ### FKF108 — Write-only source member skipped
 
@@ -437,9 +441,9 @@ Emitted when a destination member matches a source member by name but has no set
 |--|--|
 | **Severity** | Info |
 | **Category** | FreakyKit.Forge.MemberMatching |
-| **Message** | Source member '{0}.{1}' has no getter and cannot be read. It will not be mapped. |
+| **Message** | Source member '{0}.{1}' has no getter accessible to the generated code and cannot be read. It will not be mapped. |
 
-Emitted when a source property has only a setter and no getter. Since the generator reads from the source, a write-only member cannot participate in mapping and is excluded from member discovery.
+Emitted when a source property has no getter, or its getter isn't accessible from the forge class (`private get`, `protected get`, or `internal get` from another assembly). Since the generator reads from the source, such a member cannot participate in mapping and is excluded from member discovery.
 
 ### FKF109 — Member both ignored and explicitly mapped
 
@@ -530,6 +534,23 @@ public string Name { get; set; }
 // Fix: remove [ForgeMap] or correct the target name
 [ForgeMap("FullName")]
 public string Name { get; set; }
+```
+
+### FKF113 — Member not accessible to generated code
+
+| | |
+|--|--|
+| **Severity** | Info |
+| **Category** | FreakyKit.Forge.MemberMatching |
+| **Message** | Member '{0}' on '{1}' is {2} and cannot be accessed by the generated code, so it is not mapped |
+
+The generated mapping code lives in your static forge class, so it can only use public members and `internal` members from the same assembly. A private, protected, or private protected member — or an `internal` member from another assembly — is skipped. FKF113 is emitted only when the other side has a member with the same name, so unrelated private members stay quiet. A destination member set through a constructor parameter is not reported.
+
+The analyzer also reports the unmatched counterpart (FKF100/FKF101, or FKF110/FKF111 in strict mode); FKF113 explains why the match was skipped. An accessible member with an inaccessible accessor is reported separately — FKF108 for a getter, FKF107 for a setter.
+
+```csharp
+public class Person    { private string Name { get; set; } }   // FKF113 — member is private
+public class PersonDto { public string Name { get; set; } }
 ```
 
 ### FKF530 — Ambiguous flattening auto-resolved
@@ -1201,6 +1222,8 @@ Some mapping cases have no equivalent encoding inside an expression tree:
 The imperative method continues to map the member normally. The expression property emits with the
 remaining translatable members.
 
+**Nested forge methods.** When a nested forge method is inlined into the expression, the same rules apply to *its* members. Each member dropped from the inlined object initializer gets its own FKF506 with the full member path (for example `Address.Zip`). A nested forge method declared in another forge class (via `[ForgeUses]`) cannot be inlined at all — the whole member is excluded and the message says so.
+
 ### FKF507 — Circular nested forge in expression property
 
 | | |
@@ -1246,6 +1269,22 @@ the generated source is becoming unwieldy.
 | **Message** | Expression property for '{0}' exceeds the maximum nesting depth of 7 levels. This generates excessive source code and may cause compiler errors. Consider using flattening or a converter instead of nested-forge inlining. |
 
 Expression property nesting depth is capped at 7 levels to prevent generating excessively large source files that could exceed compiler limits or cause performance issues. If your mapping requires deeper nesting, refactor to use flattening (`AllowFlattening = true`) or a custom converter instead.
+
+### FKF514 — Expression property not generated
+
+| | |
+|--|--|
+| **Severity** | Warning |
+| **Category** | FreakyKit.Forge.TypeSafety |
+| **Message** | Forge method '{0}' has GenerateExpression = true, but no expression property is generated: {1} |
+
+Emitted when `GenerateExpression = true` is set but the `<MethodName>Expression` property does not exist in the generated code, so any code that references it will not compile. The reason is one of:
+
+- **Collection projection method** (`List<PersonDto> ToDtos(List<Person>)`) — expression properties are only generated for single-object create methods. Put `GenerateExpression = true` on the element method and use `.Select(Forges.ToDtoExpression)` on the query.
+- **Dictionary mapping method** — dictionary ↔ object mapping has no expression-tree form.
+- **Every member excluded** — each member was excluded for a reason reported by FKF506 (guards, converters, and so on), and construction is parameterless, so the projection would be an empty `new Dest()`. It is suppressed rather than silently projecting nothing.
+
+Update methods (FKF504) and polymorphic dispatch methods (FKF805) have their own errors.
 
 ---
 

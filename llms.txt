@@ -2,7 +2,7 @@
 
 > Compile-time object mapping for C# powered by Roslyn source generators. Zero runtime reflection, zero allocation overhead, hand-written-code performance.
 
-Forge generates partial method bodies at compile time that map properties between source and destination types. You decorate a static partial class with `[Forge]`, declare partial method signatures, and the source generator writes the implementations. An accompanying Roslyn analyzer emits 102 diagnostics (FKF001–FKF808) to catch mistakes at build time.
+Forge generates partial method bodies at compile time that map properties between source and destination types. You decorate a static partial class with `[Forge]`, declare partial method signatures, and the source generator writes the implementations. An accompanying Roslyn analyzer emits 104 diagnostics (FKF001–FKF808) to catch mistakes at build time.
 
 ## Installation
 
@@ -149,7 +149,7 @@ Supports `Dictionary<string, object>` and `Dictionary<string, string>` as source
 
 ## Expression Projections (EF Core)
 
-`GenerateExpression = true` emits `Expression<Func<TSource, TDest>>` for `IQueryable.Select()`. Requires EF Core 8+. Nested forge methods are inlined (no `Expression.Invoke`). Members with `IgnoreIfNull`, `IgnoreIfDefault`, `Condition`, `[ForgeConverter]`, or non-translatable collection materializers are silently omitted (FKF506). Update methods cannot have expressions (FKF504). Cycle detection via FKF507. Depth warning at 4+ levels (FKF508), error at 7+ (FKF509).
+`GenerateExpression = true` emits `Expression<Func<TSource, TDest>>` for `IQueryable.Select()`. Requires EF Core 8+. Nested forge methods are inlined (no `Expression.Invoke`). Members with `IgnoreIfNull`, `IgnoreIfDefault`, `Condition`, `[ForgeConverter]`, or non-translatable collection materializers are omitted with FKF506 — also inside inlined nested methods (reported with the member path, e.g. `Address.Zip`); nested methods from `[ForgeUses]` classes cannot be inlined. Update methods cannot have expressions (FKF504). Collection/dictionary methods get no expression property, nor does a method whose every member is excluded (FKF514) — put the flag on the element method. Cycle detection via FKF507. Depth warning at 4+ levels (FKF508), error at 7+ (FKF509).
 
 ## Before/After Hooks
 
@@ -192,12 +192,13 @@ Error-severity diagnostics block generation for the entire forge class. No parti
 | FKF104 | Error | [ForgeMap] target not found |
 | FKF105 | Warn | Duplicate [ForgeMap] target |
 | FKF106 | Info | Flattened mapping applied |
-| FKF107 | Info | Read-only destination member skipped |
-| FKF108 | Info | Write-only source member skipped |
+| FKF107 | Info | Read-only destination member skipped (no setter, or `private set`) |
+| FKF108 | Info | Source member skipped (no getter, or inaccessible getter) |
 | FKF109 | Warn | Both [ForgeIgnore] and [ForgeMap] — ignore wins |
 | FKF110 | Error | Strict: destination member missing source |
 | FKF111 | Error | Strict: source member unused |
 | FKF112 | Warn | [ForgeMap] maps to own name (no-op) |
+| FKF113 | Info | Private/protected member with a same-named counterpart, skipped |
 | FKF200 | Error | Incompatible types, no conversion available |
 | FKF201 | Warn | Nullable value to non-nullable (.Value may throw) |
 | FKF202 | Info | Nullable mapping applied |
@@ -230,6 +231,7 @@ Error-severity diagnostics block generation for the entire forge class. No parti
 | FKF507 | Error | Circular nested forge in expression |
 | FKF508 | Warn | Deep expression nesting (>4 levels) |
 | FKF509 | Error | Expression nesting limit exceeded (>=7) |
+| FKF514 | Warn | GenerateExpression set but no property generated (collection/dict method, or all members excluded) |
 | FKF510 | Error | Condition method not found |
 | FKF511 | Error | Condition method invalid signature |
 | FKF512 | Error | Condition method not accessible |
@@ -296,6 +298,7 @@ Forge ships code fix providers alongside the analyzer. When a diagnostic fires i
 - Forgetting `partial` on the class or method (a non-partial `[ForgeMethod]` method is skipped with FKF021).
 - Expecting flattening to convert types — `AddressZip: string` won't flatten from `Address.Zip: int` (FKF544).
 - Mapping an array to a single object or vice versa (FKF204) — collections must be on both sides.
+- Using `{ get; private set; }` on a DTO and expecting it to be mapped — the generator can't call a private setter (FKF107). Use a public/internal setter or a constructor parameter.
 - Using `GenerateExpression = true` on update methods (FKF504).
 
 ## Migration Guides
