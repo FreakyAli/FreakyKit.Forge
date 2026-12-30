@@ -590,11 +590,10 @@ public sealed class NewMemberDiagnosticsTests : AnalyzerTestBase
     }
 
     [Fact]
-    public void FKF107_StrictMapping_PrivateSetterDest_SameAsGetOnly()
+    public void FKF114_StrictMapping_PrivateSetterDest_SameAsGetOnly()
     {
-        // A private-setter destination behaves exactly like a get-only one: it is reported as
-        // FKF107 (read-only), not silently treated as mapped. Strict mode does not escalate
-        // read-only matches (same as for get-only properties).
+        // A private-setter destination behaves exactly like a get-only one: it is read-only, not silently
+        // treated as mapped. Strict mode escalates the read-only match to FKF114 (instead of FKF107).
         const string source = """
             using FreakyKit.Forge;
             namespace TestNs
@@ -609,7 +608,8 @@ public sealed class NewMemberDiagnosticsTests : AnalyzerTestBase
                 }
             }
             """;
-        AssertContainsDiagnostic(source, "FKF107");
+        AssertDiagnosticSeverity(source, "FKF114", Microsoft.CodeAnalysis.DiagnosticSeverity.Error);
+        AssertNotContainsDiagnostic(source, "FKF107");
         AssertNotContainsDiagnostic(source, "FKF111");
     }
 

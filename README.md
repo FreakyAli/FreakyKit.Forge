@@ -96,7 +96,7 @@ Add the generator and the analyzer:
 </ItemGroup>
 ```
 
-`Generator` writes your mapping bodies at compile time and brings the core `FreakyKit.Forge` attributes with it. `Analyzers` adds build-time checks and code fixes; together they report 105 diagnostics.
+`Generator` writes your mapping bodies at compile time and brings the core `FreakyKit.Forge` attributes with it. `Analyzers` adds build-time checks and code fixes; together they report 110 diagnostics.
 
 > **After 1.5.0:** `Generator` depends on `Analyzers`, so the first line is all you need. On 1.5.0 and earlier, keep both — several "this member was skipped" diagnostics (FKF100, FKF107, FKF300, …) come only from the analyzer.
 
@@ -143,7 +143,8 @@ For the complete Forge glossary with examples, see the [Key Terms section in att
 - **Before/after hooks** — run custom logic before or after mapping via partial methods
 - **Implicit and explicit modes** — control which methods get generated
 - **Strict mapping (drift detection)** — opt-in error-level diagnostics when source/destination types drift apart
-- **Rich diagnostics** — 105 diagnostics across 9 categories guide you at build time
+- **Generic forge methods** — one declaration maps `ApiResponse<T>`, `Result<T>`, `PagedList<T>` for every payload type; you pass the payload mapper
+- **Rich diagnostics** — 110 diagnostics across 9 categories guide you at build time
 - **Circular forge detection** — detects and reports circular dependencies in nested forge methods at compile time
 - **Top-level collection projection** — declare a `List<Dest> ToList(List<Source> source)` method and the generator produces the LINQ projection automatically
 - **Top-level dictionary projection** — declare a `Dictionary<string, Dest> ToDict(Dictionary<string, Source> source)` method and the generator produces an efficient `foreach`-based conversion
@@ -242,11 +243,24 @@ A valid forge method is:
 - `partial` (declaration only, no body)
 - Returns a non-void type (the destination)
 - Takes exactly one parameter (the source)
-- Has no type parameters
 
 ```csharp
 public static partial DestType MethodName(SourceType source);
 ```
+
+### Generic Method Shape
+
+A forge method with type parameters takes the source followed by one `Func<TIn, TOut>` mapper per payload type pair, so one declaration covers every payload type. The generator maps the wrapper's own members and calls the mapper for payload members, collection elements, dictionary values and constructor arguments:
+
+```csharp
+public static partial ApiResponse<TOut> ToResponse<TIn, TOut>(ApiResponse<TIn> source, Func<TIn, TOut> map);
+
+var dto = ResponseForges.ToResponse(response, PersonForges.ToDto);   // ApiResponse<PersonDto>
+```
+
+Update methods can be generic too (`void Apply<TIn, TOut>(Box<TIn> source, Box<TOut> dest, Func<TIn, TOut> map)`), and a generic method in a `[ForgeIncludes]` profile is inherited by the consuming methods it fits, with its type arguments inferred.
+
+See [Generic Method](docs/generator.md#generic-method) for the rules.
 
 ### Update Method Shape
 
@@ -569,8 +583,9 @@ public static partial class MyForges
 With `StrictMapping = true`:
 - **FKF110** (Error): Every destination member must have a matching source member
 - **FKF111** (Error): Every source member must have a matching destination member or be excluded via `[ForgeIgnore]`
+- **FKF114** (Error): A destination member that matches a source member by name must be assignable (not get-only, `private set`, or init-only in an update)
 
-Without strict mapping, these are reported as FKF100/FKF101 warnings. Strict mode is useful for critical mappings where silent drift could cause data loss.
+Without strict mapping, these are reported as FKF100/FKF101 warnings and FKF107 info. Strict mode is useful for critical mappings where silent drift could cause data loss.
 
 ## Enum Mapping
 
@@ -743,6 +758,7 @@ See [docs/diagnostics.md](docs/diagnostics.md) for the full diagnostics referenc
 | FKF011 | Info | Private visibility enabled |
 | FKF020 | Error | Forge method declares a body |
 | FKF021 | Warning | `[ForgeMethod]` on a method with an invalid shape |
+| FKF022 | Info | Forge-shaped method implemented by hand — not generated |
 | FKF030 | Error | Forge method name overloaded |
 | FKF040 | Info | Update mode activated |
 | FKF041 | Error | Update destination has no settable members |
@@ -764,6 +780,7 @@ See [docs/diagnostics.md](docs/diagnostics.md) for the full diagnostics referenc
 | FKF111 | Error | Strict: source member unused |
 | FKF112 | Warning | ForgeMap target is the member's own name |
 | FKF113 | Info | Member not accessible to generated code (private/protected) |
+| FKF114 | Error | Strict: read-only destination member matches a source member |
 | FKF200 | Error | Incompatible member types |
 | FKF201 | Warning | Nullable value type to non-nullable mapping |
 | FKF202 | Info | Nullable mapping applied |
@@ -826,6 +843,9 @@ See [docs/diagnostics.md](docs/diagnostics.md) for the full diagnostics referenc
 | FKF542 | Info | Inherited assignment deduplicated (diamond include) |
 | FKF543 | Warning | Included profile method has errors — nothing inherited from it |
 | FKF544 | Warning | Flattened path matches by name but types differ |
+| FKF545 | Error | Generic forge method uses an unsupported feature (expression, polymorphic, dictionary ↔ object) |
+| FKF546 | Warning | Mapper parameter of a generic forge method is never called |
+| FKF547 | Warning | Inherited assignment needs a generic profile's mapper the consuming method doesn't have |
 | FKF700 | Error | Dictionary key type not string |
 | FKF701 | Error | Unsupported dictionary value type |
 | FKF702 | Error | `ReturnNull` policy on non-nullable type |
@@ -868,7 +888,7 @@ See [CHANGELOG.md](CHANGELOG.md) for a complete history of releases and what cha
 
 ## Roadmap
 
-Next up: generic forge methods (one declaration for wrapper types like `ApiResponse<T>` — closed instantiations such as `ApiResponse<Person>` already work today) and moving the remaining member-matching rules into the code shared by the generator and analyzer. See [docs/future-plans.md](docs/future-plans.md) for the details.
+See [docs/future-plans.md](docs/future-plans.md) for what's under consideration next.
 
 ## Troubleshooting
 

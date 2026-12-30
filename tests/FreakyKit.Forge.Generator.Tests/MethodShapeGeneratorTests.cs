@@ -36,17 +36,43 @@ public sealed class MethodShapeGeneratorTests : GeneratorTestBase
     // ─── FKF021 ───────────────────────────────────────────────────────────────
 
     [Fact]
-    public void FKF021_GenericForgeMethod_EmitsWarning()
+    public void FKF021_GenericForgeMethodWithNonMapperParameter_EmitsWarning()
     {
         var result = RunGenerator(Wrap("""
                     [ForgeMethod]
-                    public static partial Dest ToDest<T>(Source source);
+                    public static partial Dest ToDest<T>(Source source, T extra);
             """));
 
         var diag = SingleDiagnostic(result, "FKF021");
         Assert.Equal(DiagnosticSeverity.Warning, diag.Severity);
         Assert.Contains("'ToDest'", diag.GetMessage());
-        Assert.Contains("is generic", diag.GetMessage());
+        Assert.Contains("parameter 'extra'", diag.GetMessage());
+        Assert.Contains("Func<TIn, TOut> mappers", diag.GetMessage());
+    }
+
+    [Fact]
+    public void FKF021_GenericUpdateMethodWithNonMapperParameter_EmitsWarning()
+    {
+        var result = RunGenerator(Wrap("""
+                    [ForgeMethod]
+                    public static partial void Apply<T>(Source source, Dest dest, T extra);
+            """));
+
+        var diag = SingleDiagnostic(result, "FKF021");
+        Assert.Contains("parameter 'extra'", diag.GetMessage());
+        Assert.Contains("after the destination", diag.GetMessage());
+    }
+
+    [Fact]
+    public void FKF021_GenericVoidMethodWithOneParameter_EmitsWarning()
+    {
+        var result = RunGenerator(Wrap("""
+                    [ForgeMethod]
+                    public static partial void Apply<T>(Source source);
+            """));
+
+        var diag = SingleDiagnostic(result, "FKF021");
+        Assert.Contains("generic update methods need the source and the destination", diag.GetMessage());
     }
 
     [Fact]

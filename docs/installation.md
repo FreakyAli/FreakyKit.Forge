@@ -11,7 +11,7 @@ Add the generator and the analyzer:
 </ItemGroup>
 ```
 
-`Generator` writes your mapping method bodies at compile time and depends on `FreakyKit.Forge` (core attributes). `Analyzers` adds build-time checks and code fixes. Between them they report 105 diagnostics: the generator reports the ones about code it generates or skips, the analyzer the rest.
+`Generator` writes your mapping method bodies at compile time and depends on `FreakyKit.Forge` (core attributes). `Analyzers` adds build-time checks and code fixes. Between them they report 110 diagnostics: the generator reports the ones about code it generates or skips, the analyzer the rest.
 
 > **After 1.5.0:** `Generator` depends on `FreakyKit.Forge.Analyzers`, so NuGet brings it in and the `Generator` line is all you need. Listing `Analyzers` as well stays harmless; the analyzer is loaded once. On 1.5.0 and earlier, keep both lines, or diagnostics that only the analyzer reports (FKF002, FKF010, FKF100, FKF107, FKF300, …) won't appear.
 

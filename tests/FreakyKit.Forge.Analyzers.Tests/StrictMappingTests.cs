@@ -157,4 +157,69 @@ public sealed class StrictMappingTests : AnalyzerTestBase
         AssertContainsDiagnostic(source, "FKF110");
         AssertContainsDiagnostic(source, "FKF111");
     }
+
+    // ─── FKF114: read-only name matches under strict mode ─────────────────────
+
+    private static string ReadOnlySource(string dest, string method, bool strict = true) => $$"""
+        using FreakyKit.Forge;
+        namespace TestNs
+        {
+            public class Source { public string Name { get; set; } = ""; public int Age { get; set; } }
+            {{dest}}
+            [Forge]
+            public static partial class MyForges
+            {
+                [ForgeMethod(StrictMapping = {{(strict ? "true" : "false")}})]
+                {{method}}
+            }
+        }
+        """;
+
+    [Fact]
+    public void FKF114_StrictMapping_GetOnlyDestMember_EmitsError()
+    {
+        var source = ReadOnlySource(
+            "public class Dest { public string Name { get; } = \"\"; public int Age { get; set; } }",
+            "public static partial Dest ToDest(Source source);");
+        AssertDiagnosticSeverity(source, "FKF114", DiagnosticSeverity.Error);
+        AssertNotContainsDiagnostic(source, "FKF107");
+    }
+
+    [Fact]
+    public void FKF114_StrictMapping_InitOnlyInUpdate_EmitsError()
+    {
+        var source = ReadOnlySource(
+            "public class Dest { public string Name { get; init; } = \"\"; public int Age { get; set; } }",
+            "public static partial void Update(Source source, Dest dest);");
+        AssertDiagnosticSeverity(source, "FKF114", DiagnosticSeverity.Error);
+    }
+
+    [Fact]
+    public void FKF114_NotReported_WhenReadOnlyMemberIgnored()
+    {
+        var source = ReadOnlySource(
+            "public class Dest { [ForgeIgnore] public string Name { get; } = \"\"; public int Age { get; set; } }",
+            "public static partial Dest ToDest(Source source);");
+        AssertNotContainsDiagnostic(source, "FKF114");
+    }
+
+    [Fact]
+    public void FKF114_NotReported_WhenConstructorSetsMember()
+    {
+        var source = ReadOnlySource(
+            "public class Dest { public Dest(string name) { Name = name; } public string Name { get; } public int Age { get; set; } }",
+            "public static partial Dest ToDest(Source source);");
+        AssertNotContainsDiagnostic(source, "FKF114");
+        AssertNotContainsDiagnostic(source, "FKF107");
+    }
+
+    [Fact]
+    public void FKF107_NotStrict_ReadOnlyMatchStaysInfo()
+    {
+        var source = ReadOnlySource(
+            "public class Dest { public string Name { get; } = \"\"; public int Age { get; set; } }",
+            "public static partial Dest ToDest(Source source);", strict: false);
+        AssertDiagnosticSeverity(source, "FKF107", DiagnosticSeverity.Info);
+        AssertNotContainsDiagnostic(source, "FKF114");
+    }
 }

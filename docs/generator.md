@@ -15,9 +15,11 @@ Error-severity diagnostics block generation entirely for the affected forge clas
 
 The generator and the analyzer never report the same diagnostic. The generator owns the diagnostics it must evaluate to decide whether (and what) to generate — shape/overload errors, type mismatches, construction errors, polymorphic validation, and the generation-time info/warnings (see [analyzer.md](analyzer.md#diagnostic-ownership) for the list). The analyzer owns declaration-level checks the generator never sees, such as orphan bodied partials (FKF020), explicit-mode and private-method filtering, and unmatched members (FKF100/FKF101).
 
+A forge-shaped declaration with a hand-written implementation part is never generated (a second body would fail with CS0757). The analyzer reports why (FKF020 with `[ForgeMethod]`, FKF022 otherwise). Such a method isn't an overload candidate, gets no extension forwarder, isn't inherited through `[ForgeIncludes]`, and can still be called as a nested forge method.
+
 ### Shared matching rules
 
-Flattening resolution, type identity for matching, the `[ForgeIgnore]` side check, `[ForgeMap]` names, member accessibility from the forge assembly (including `[InternalsVisibleTo]`), and read-only/init-only detection of destination members (searching base types, most-derived declaration first) live in `src/Shared/ForgeMatching.cs`, compiled into both the generator and the analyzer (linked source). Change matching behavior there, not in a private copy, so the analyzer's diagnostics keep agreeing with the generated code.
+Member collection, converter and nested forge lookup, constructor selection, the per-member match decision, flattening resolution, `[ForgeIncludes]` profile assignments, type identity for matching, the `[ForgeIgnore]` side check, `[ForgeMap]` names, member accessibility from the forge assembly (including `[InternalsVisibleTo]`), and read-only/init-only detection of destination members live in `src/Shared/ForgeMatching.cs`, compiled into both the generator and the analyzer (linked source). The generator's per-member loop runs on `ForgeMatching.DecideMember`, which the analyzer also uses for its member diagnostics. Change matching behavior there, not in a private copy, so the analyzer's diagnostics keep agreeing with the generated code.
 
 ### Usings in generated code
 
@@ -66,6 +68,54 @@ Requirements:
 - If element types are the same, the collection is materialised directly without a `Select`
 
 Null safety follows the same rules as regular collection mappings: a null-guard is generated when the source collection is a reference type.
+
+### Generic Method
+
+A forge method can declare type parameters, so one declaration maps a generic wrapper for every payload type. It returns the destination and takes the source followed by **mapper parameters**, one `Func<TIn, TOut>` per type pair the payload needs:
+
+```csharp
+public class ApiResponse<T>
+{
+    public int Status { get; set; }
+    public T? Data { get; set; }
+    public List<T> Items { get; set; } = new();
+}
+
+public static partial ApiResponse<TOut> ToResponse<TIn, TOut>(ApiResponse<TIn> source, Func<TIn, TOut> map);
+
+// Generates:
+//   __result.Status = source.Status;
+//   __result.Data = source.Data != null ? map(source.Data) : default!;
+//   __result.Items = source.Items != null ? source.Items.Select(x => map(x)).ToList() : null;
+
+// Call it with any payload mapper — a forge method group, or a lambda:
+var dto = PersonForges.ToResponse(response, PersonForges.ToDto);   // ApiResponse<PersonDto>
+var names = response.ToResponse(p => p.Name);                      // ApiResponse<string>
+```
+
+Members are matched as usual. Wherever a source value's type is a mapper's input type and the destination value's type is its output type, the generator calls the mapper:
+
+- whole members — a `null` value isn't passed to the mapper; the member gets `default` (or a new instance with `NullFallback = DefaultConstruct`), as with nested forge methods
+- collection elements (`List<TIn>` → `List<TOut>`, arrays, the other supported collections)
+- dictionary values (`Dictionary<string, TIn>` → `Dictionary<string, TOut>`)
+- constructor parameters (`record Result<T>(bool Ok, T Value)`)
+
+Members whose types don't involve a mapper map with the usual chain: same type, converters, nested forge methods, and so on. A method can take several mappers (`Either<TL2, TR2> Map<TL1, TR1, TL2, TR2>(Either<TL1, TR1> source, Func<TL1, TL2> mapLeft, Func<TR1, TR2> mapRight)`). With no mappers, a generic method copies a wrapper and keeps its type argument (`Box<T> Copy<T>(Box<T> source)`).
+
+Collection and dictionary projections can be generic too (`List<TOut> MapAll<TIn, TOut>(List<TIn> source, Func<TIn, TOut> map)`).
+
+Update methods can be generic: the source, the destination, then the mappers (`void Apply<TIn, TOut>(Box<TIn> source, Box<TOut> dest, Func<TIn, TOut> map)` assigns `dest.Value = source.Value != null ? map(source.Value) : default!`).
+
+A generic method in a `[ForgeIncludes]` profile is inherited by consuming methods whose types it fits: its type arguments are inferred from the consuming source and destination types, and its mapper calls become calls to the consuming method's mapper with the same types (FKF547 when there is none). See [Generic profile methods](attributes.md#generic-profile-methods).
+
+The generated implementation and the extension forwarder repeat the declaration's type parameter constraints. A generic before/after hook is called if its parameter types match the forge method's (`static partial void OnAfterToResponse<TIn, TOut>(ApiResponse<TIn> source, ApiResponse<TOut> result)`).
+
+Rules and diagnostics:
+- Every parameter after the source (after the destination, for an update method) must be a `Func<TIn, TOut>`, and there can be at most one mapper per type pair. Otherwise the method isn't a forge method (FKF021 when it has `[ForgeMethod]`).
+- A source value whose type has no mapper to the destination type is a type mismatch (FKF200), like any other member.
+- `GenerateExpression`, `[ForgePolymorphic]` and dictionary ↔ object conversion aren't supported for generic methods: **FKF545** (Error).
+- A mapper nothing calls gets **FKF546** (Warning).
+- Generic methods aren't used as nested forge methods by non-generic methods.
 
 ### Expression Projection (additive)
 
@@ -153,11 +203,11 @@ In **update methods** (void return, 2 parameters), init-only properties are skip
 
 ## Constructor Selection
 
-The generator picks the destination type's constructor using the following priority:
+The generator picks the destination type's constructor using the following priority. Only constructors the generated code can call are considered: `public`, or `internal`/`protected internal` when the destination is in the forge assembly or an assembly that grants it `[InternalsVisibleTo]`. Abstract classes, interfaces and static classes can't be constructed at all (`FKF503`). The analyzer uses the same selection (`ForgeMatching.SelectConstructor`), so members set through the chosen constructor are never reported as unmapped or read-only.
 
 ### 1. Parameterless Constructor (Preferred)
 
-If the destination type has a public parameterless constructor, it is always used:
+If the destination type has an accessible parameterless constructor, it is always used:
 
 ```csharp
 var __result = new Dest();
@@ -165,7 +215,7 @@ var __result = new Dest();
 
 ### 2. Parameterized Constructor
 
-If no parameterless constructor exists, the generator looks for a public constructor where **every parameter** can be satisfied from a source member (matched by name and type, case-insensitive):
+If no parameterless constructor exists, the generator looks for an accessible constructor where **every parameter** can be satisfied from a source member. A parameter matches the source member with its `[ForgeMap]` name, or else its own name (case-insensitive), when the types are the same (nullable reference annotations ignored at every level, so `List<string?>` passes for `List<string>`), `T` for a `T?` parameter, or `T?` for a `T` parameter (unwrapped with `.Value`, or `?? x` with `[ForgeMap(DefaultValue = x)]` on the source member). Parameter types can be anything, including arrays:
 
 ```csharp
 var __result = new Dest(source.Name, source.Age);
@@ -179,9 +229,12 @@ Update methods skip construction entirely. Assignments go directly to the existi
 
 ### 4. Error Cases
 
+- **Destination is abstract, an interface, or a static class** — `FKF503` error (nothing else is reported for construction)
 - **Multiple viable constructors** — `FKF500` error
 - **Single constructor with unsatisfiable parameters** — `FKF501` error per missing parameter
 - **No viable constructor at all** — `FKF502` error
+
+Any of these blocks generation for the method.
 
 ## Type Mismatch Resolution
 
@@ -197,7 +250,14 @@ When source and destination members share a name but have different types, the g
 6. **Type converter** — `[ForgeConverter]` methods
 7. **Implicit numeric conversions** — safe or lossy implicit conversions (with warnings)
 8. **Nested forging** — other forge methods (requires `AllowNestedForging = true`)
-9. **Error** — `FKF200` if nothing resolves the mismatch
+9. **Nested forging disabled** — a nested forge method would map the member, or the elements / values of a collection or dictionary member, but `AllowNestedForging` is off: the member is skipped and the analyzer reports `FKF300`
+10. **Error** — `FKF200` if nothing resolves the mismatch
+
+A dictionary or collection pair (steps 4–5) applies only when its values / elements map: the same type, a nested forge method (with `AllowNestedForging = true`), or a `[ForgeConverter]`. Otherwise the chain goes on to converters and implicit conversions for the whole type.
+
+A member the method can't map itself (steps 9–10) that an included `[ForgeIncludes]` profile assigns is neither skipped nor an error: the merged profile assignment covers it.
+
+Destination properties with a setter the generated code can't call (`private set`), get-only properties and readonly fields are never assigned; the analyzer reports `FKF107` when a source member matches one.
 
 ### Nullable Handling
 

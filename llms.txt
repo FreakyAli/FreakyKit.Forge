@@ -2,7 +2,7 @@
 
 > Compile-time object mapping for C# powered by Roslyn source generators. Zero runtime reflection, zero allocation overhead, hand-written-code performance.
 
-Forge generates partial method bodies at compile time that map properties between source and destination types. You decorate a static partial class with `[Forge]`, declare partial method signatures, and the source generator writes the implementations. The generator and an accompanying Roslyn analyzer report 105 diagnostics (FKF001–FKF808) at build time: the generator reports the ones about code it generates or skips (FKF021, FKF113, FKF200, FKF514, …), the analyzer the rest.
+Forge generates partial method bodies at compile time that map properties between source and destination types. You decorate a static partial class with `[Forge]`, declare partial method signatures, and the source generator writes the implementations. The generator and an accompanying Roslyn analyzer report 110 diagnostics (FKF001–FKF808) at build time: the generator reports the ones about code it generates or skips (FKF021, FKF113, FKF200, FKF514, …), the analyzer the rest.
 
 ## Installation
 
@@ -29,7 +29,7 @@ Scaffold a mapper: `dotnet new install FreakyKit.Forge.Templates` then `dotnet n
 
 **Member matching** — properties matched by name (case-insensitive). Fields included only with `ShouldIncludeFields = true`.
 
-**Type mismatch resolution chain** (in order): nullable handling, enum mapping, enum-string mapping, dictionary mapping, collection mapping, type converters (`[ForgeConverter]`), implicit numeric conversions, nested forging (`AllowNestedForging = true`), then error FKF200.
+**Type mismatch resolution chain** (in order): nullable handling, enum mapping, enum-string mapping, dictionary mapping, collection mapping, type converters (`[ForgeConverter]`), implicit numeric conversions, nested forging (`AllowNestedForging = true`), then error FKF200. A dictionary/collection pair applies only when its values/elements map (same type, nested forge with `AllowNestedForging`, or converter). A nested forge method that would map the member — or its collection elements / dictionary values — with `AllowNestedForging = false` gives FKF300 and the member is skipped (not FKF200). Generator and analyzer share one per-member decision (`ForgeMatching.DecideMember`), so diagnostics match the generated code.
 
 ## Attributes
 
@@ -41,10 +41,10 @@ Scaffold a mapper: `dotnet new install FreakyKit.Forge.Templates` then `dotnet n
 | `GenerateExtensionMethods` | `bool` | `true` | Emit extension method class for `source.ToDto()` syntax. |
 
 ### `[ForgeUses(params Type[])]` — class-level
-Declares other `[Forge]` classes whose methods are searched during nested forge/converter/condition resolution. Order matters — first match wins. Included classes may be nested (`typeof(Outer.Inner)`); calls into them are fully qualified.
+Declares other `[Forge]` classes whose methods are searched during nested forge/converter/condition resolution. Order matters — first match wins. Included classes may be nested (`typeof(Outer.Inner)`); calls into them are fully qualified, so nested forge and converter methods there must be public/internal (private ones are not used → FKF200). With `AllowNestedForging = false`, a nested method found on a `[ForgeUses]` class gives FKF300, like a local one.
 
 ### `[ForgeIncludes(params Type[])]` — class-level
-Inherits property assignments from included `[Forge]` classes. When a forge method maps `DerivedSource → DerivedDto` and an included class has a method mapping `BaseSource → BaseDto` (where derived types extend base types), the base assignments are inlined into the derived method. Local assignments take precedence. Unlike `[ForgeUses]` (method discovery for nested forging), `[ForgeIncludes]` copies base-type property mappings directly. Diagnostics: FKF533 (not found), FKF534 (not forge), FKF535 (circular), FKF536 (no compatible method), FKF537 (shadowed), FKF538 (missing [Forge]), FKF543 (included method has errors, nothing inherited).
+Inherits property assignments from included `[Forge]` classes. When a forge method maps `DerivedSource → DerivedDto` and an included class has a method mapping `BaseSource → BaseDto` (where derived types extend base types), the base assignments are inlined into the derived method. Local assignments take precedence. The profile method keeps its own options (flattening, nested forging, converters, `[ForgeUses]`): members only it can map are inherited and not reported as FKF100/FKF101/FKF200/FKF300 on the consuming method. Profile classes are also searched for `[ForgeMap(Condition = ...)]` methods (after `[ForgeUses]`). Unlike `[ForgeUses]` (method discovery for nested forging), `[ForgeIncludes]` copies base-type property mappings directly. Diagnostics: FKF533 (not found), FKF534 (not forge), FKF535 (circular), FKF536 (no compatible method), FKF537 (shadowed), FKF538 (missing [Forge]), FKF543 (included method has errors, nothing inherited), FKF547 (generic profile's mapper has no counterpart on the consuming method, member not inherited).
 
 ### `[ForgeMethod]` — method-level
 | Property | Type | Default | Purpose |
@@ -55,7 +55,7 @@ Inherits property assignments from included `[Forge]` classes. When a forge meth
 | `AllowFlattening` | `bool` | `false` | Flatten nested source paths into flat destination members (`AddressCity` from `Address.City`). |
 | `GenerateExpression` | `bool` | `false` | Emit `Expression<Func<TSource,TDest>>` for EF Core `IQueryable.Select()`. |
 | `IgnoreIfNull` | `ForgePolicy` | `Inherit` | Wrap all assignments in null checks. |
-| `StrictMapping` | `bool` | `false` | Unmapped members become errors instead of warnings. |
+| `StrictMapping` | `bool` | `false` | Unmapped members become errors instead of warnings (FKF110/FKF111); a name match the generated code can't assign becomes FKF114. |
 | `ShareReference` | `ForgePolicy` | `Inherit` | Reference-share same-type mutable collections instead of deep-copying. |
 
 ### `[ForgeMap("name")]` — property/field/ctor-parameter level
@@ -65,7 +65,7 @@ Maps to a differently-named counterpart member.
 | `DefaultValue` | `object?` | `null` | Fallback for `Nullable<T>` to `T` mappings. |
 | `IgnoreIfNull` | `ForgePolicy` | `Inherit` | Per-member null-check override. |
 | `IgnoreIfDefault` | `bool` | `false` | Skip assignment when source equals `default(T)`. |
-| `Condition` | `string?` | `null` | Name of a static `bool Method(SourceType)` — skip assignment when false. |
+| `Condition` | `string?` | `null` | Name of a static `bool Method(SourceType)` — skip assignment when false. The parameter may be a base class or interface of the source. Looked up on the forge class, then `[ForgeUses]` classes, then `[ForgeIncludes]` profiles. |
 | `ShareReference` | `ForgePolicy` | `Inherit` | Per-member collection reference-sharing override. |
 | `NullFallback` | `NullFallback` | `Null` | What to do when source is null during nested forging: `Null` or `DefaultConstruct`. |
 
@@ -110,12 +110,19 @@ public static partial void Update(Person source, PersonDto existing);
 
 // Collection projection — both param and return are collections
 public static partial List<PersonDto>? ToDtos(List<Person>? source);
+
+// Generic — type parameters; the source, then one Func<TIn, TOut> mapper per payload type pair
+public static partial ApiResponse<TOut> ToResponse<TIn, TOut>(ApiResponse<TIn> source, Func<TIn, TOut> map);
+// call: Forges.ToResponse(resp, PersonForges.ToDto) or resp.ToResponse(p => p.Name)
 ```
+
+Generic methods: the generator maps the wrapper's own members and calls a mapper wherever the source value's type is its input and the destination's its output — whole members (a null value isn't passed; the member gets `default`), collection elements, dictionary values, constructor parameters (`record Result<T>(bool Ok, T Value)`). Constraints are repeated on the implementation and extension forwarder. Collection/dictionary projections can be generic. Update methods can be generic: `void Apply<TIn, TOut>(Box<TIn> source, Box<TOut> dest, Func<TIn, TOut> map)` (source, destination, then mappers). Not supported: `GenerateExpression`, `[ForgePolymorphic]`, dictionary ↔ object (FKF545). Unused mapper: FKF546. A generic method in a `[ForgeIncludes]` profile is inherited: its type arguments are inferred from the consuming source/destination types (or their base types/interfaces with the same generic definition); profile mapper calls become calls to the consuming method's mapper with the same types, and a member needing a mapper the consuming method lacks isn't inherited (FKF547).
 
 ## Constructor Selection
 
-1. Public parameterless constructor (preferred).
-2. Public parameterized constructor where every parameter matches a source member by name+type.
+Only constructors generated code can call count (public, or internal in the forge assembly / via `[InternalsVisibleTo]`).
+1. Parameterless constructor (preferred).
+2. Parameterized constructor where every parameter matches a source member by `[ForgeMap]` name or name, and type (nullable annotations ignored; `T?`→`T` unwraps, honoring `DefaultValue`). Any parameter type, arrays included.
 3. No construction in update mode.
 Errors: FKF500 (ambiguity), FKF501 (missing param), FKF502 (no viable ctor), FKF503 (abstract/interface/static).
 
@@ -179,8 +186,9 @@ Error-severity diagnostics block generation for the entire forge class. No parti
 | FKF005 | Error | [Forge] on non-class type |
 | FKF010 | Warn | Private method ignored |
 | FKF011 | Info | Private visibility enabled |
-| FKF020 | Error | Method declares a body |
+| FKF020 | Error | Method declares a body (or `[ForgeMethod]` declaration has a hand-written implementation) |
 | FKF021 | Warn | [ForgeMethod] on invalid method shape (skipped) |
+| FKF022 | Info | Forge-shaped method has a hand-written implementation — not generated |
 | FKF030 | Error | Method name overloaded |
 | FKF040 | Info | Update mode activated |
 | FKF041 | Error | Update destination has no settable members |
@@ -202,6 +210,7 @@ Error-severity diagnostics block generation for the entire forge class. No parti
 | FKF111 | Error | Strict: source member unused |
 | FKF112 | Warn | [ForgeMap] maps to own name (no-op) |
 | FKF113 | Info | Private/protected member with a same-named counterpart, skipped |
+| FKF114 | Error | Strict: read-only destination member matches a source member (FKF107 escalated) |
 | FKF200 | Error | Incompatible types, no conversion available |
 | FKF201 | Warn | Nullable value to non-nullable (.Value may throw) |
 | FKF202 | Info | Nullable mapping applied |
@@ -264,10 +273,13 @@ Error-severity diagnostics block generation for the entire forge class. No parti
 | FKF542 | Info | Included assignment diamond dedup |
 | FKF543 | Warn | Included profile method has errors, nothing inherited |
 | FKF544 | Warn | Flattened path name match but type mismatch |
+| FKF545 | Error | Generic forge method: GenerateExpression, [ForgePolymorphic] or dictionary ↔ object not supported |
+| FKF546 | Warn | Mapper parameter of a generic forge method is never called |
+| FKF547 | Warn | Inherited assignment calls a generic profile's mapper the consuming method has no counterpart for |
 | FKF700 | Error | Dictionary key type not string |
 | FKF701 | Error | Unsupported dictionary value type |
 | FKF702 | Error | ReturnNull on non-nullable type |
-| FKF703 | Warning | Dictionary destination member get-only/init-only — left unset |
+| FKF703 | Warning | Dictionary destination member get-only, `private set` or init-only — left unset |
 | FKF800 | Error | Polymorphic mapping method not found |
 | FKF801 | Error | Polymorphic return type mismatch |
 | FKF802 | Error | Polymorphic source type mismatch |
@@ -302,10 +314,12 @@ Forge ships code fix providers alongside the analyzer. When a diagnostic fires i
 - Expecting `AllowNestedForging` to work without a matching forge method in scope.
 - Setting both `IgnoreIfNull` and `NullFallback` on the same member (FKF315).
 - Forgetting `partial` on the class or method (a non-partial `[ForgeMethod]` method is skipped with FKF021).
+- One forge method per payload type for a generic wrapper (`ToPersonResponse`, `ToOrderResponse`, …): declare one generic method with a `Func<TIn, TOut>` mapper instead.
+- Writing one forge-shaped method by hand in an implicit-mode class: declare it and implement it as a partial pair — Forge skips it (FKF022), generated methods can still call it as a nested forge method. Don't also put `[ForgeMethod]` on it (FKF020).
 - Expecting flattening to convert types — `AddressZip: string` won't flatten from `Address.Zip: int` (FKF544).
 - Expecting flattening to read through a property with a `protected`/`private` getter, or to pick up a `[ForgeMap]`-renamed source member under its own name — neither happens; a path needs two or more segments with accessible getters (otherwise FKF100).
 - Mapping an array to a single object or vice versa (FKF204) — collections must be on both sides.
-- Using `{ get; private set; }` on a DTO and expecting it to be mapped — the generator can't call a private setter (FKF107). Use a public/internal setter or a constructor parameter.
+- Using `{ get; private set; }` on a DTO and expecting it to be mapped — the generator can't call a private setter (FKF107, FKF114 under `StrictMapping`; FKF703 for dictionary-to-object). Use a public/internal setter or a constructor parameter.
 - Using `GenerateExpression = true` on update methods (FKF504).
 
 ## Migration Guides

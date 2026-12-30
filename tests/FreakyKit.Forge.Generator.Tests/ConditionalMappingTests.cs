@@ -95,6 +95,128 @@ public sealed class ConditionalMappingTests : GeneratorTestBase
     }
 
     [Fact]
+    public void Condition_BaseTypeParameter_Generates()
+    {
+        // A condition written for a base type serves derived sources (implicit reference conversion).
+        const string source = """
+            using FreakyKit.Forge;
+            namespace TestNs
+            {
+                public class SourceBase { public int Value { get; set; } }
+                public class Source : SourceBase { }
+                public class Dest
+                {
+                    [ForgeMap("Value", Condition = "IsPositive")]
+                    public int Value { get; set; }
+                }
+
+                [Forge]
+                public static partial class MyForges
+                {
+                    public static partial Dest ToDto(Source source);
+
+                    internal static bool IsPositive(SourceBase source) => source.Value > 0;
+                }
+            }
+            """;
+
+        var result = RunGenerator(source);
+        AssertNoErrors(result);
+        var generated = AssertSingleGeneratedFile(result);
+        Assert.Contains("if (IsPositive(source))", generated);
+    }
+
+    [Fact]
+    public void Condition_InterfaceParameter_Generates()
+    {
+        const string source = """
+            using FreakyKit.Forge;
+            namespace TestNs
+            {
+                public interface IHasValue { int Value { get; } }
+                public class Source : IHasValue { public int Value { get; set; } }
+                public class Dest
+                {
+                    [ForgeMap("Value", Condition = "IsPositive")]
+                    public int Value { get; set; }
+                }
+
+                [Forge]
+                public static partial class MyForges
+                {
+                    public static partial Dest ToDto(Source source);
+
+                    internal static bool IsPositive(IHasValue source) => source.Value > 0;
+                }
+            }
+            """;
+
+        var result = RunGenerator(source);
+        AssertNoErrors(result);
+        var generated = AssertSingleGeneratedFile(result);
+        Assert.Contains("if (IsPositive(source))", generated);
+    }
+
+    [Fact]
+    public void Condition_DerivedTypeParameter_EmitsFKF511()
+    {
+        // The parameter must accept the source; a more derived type does not.
+        const string source = """
+            using FreakyKit.Forge;
+            namespace TestNs
+            {
+                public class Source { public int Value { get; set; } }
+                public class DerivedSource : Source { }
+                public class Dest
+                {
+                    [ForgeMap("Value", Condition = "IsPositive")]
+                    public int Value { get; set; }
+                }
+
+                [Forge]
+                public static partial class MyForges
+                {
+                    public static partial Dest ToDto(Source source);
+
+                    internal static bool IsPositive(DerivedSource source) => source.Value > 0;
+                }
+            }
+            """;
+
+        var result = RunGenerator(source);
+        Assert.Single(result.Diagnostics, d => d.Id == "FKF511");
+    }
+
+    [Fact]
+    public void Condition_UnrelatedParameterType_EmitsFKF511()
+    {
+        const string source = """
+            using FreakyKit.Forge;
+            namespace TestNs
+            {
+                public class Source { public int Value { get; set; } }
+                public class Other { public int Value { get; set; } }
+                public class Dest
+                {
+                    [ForgeMap("Value", Condition = "IsPositive")]
+                    public int Value { get; set; }
+                }
+
+                [Forge]
+                public static partial class MyForges
+                {
+                    public static partial Dest ToDto(Source source);
+
+                    internal static bool IsPositive(Other source) => source.Value > 0;
+                }
+            }
+            """;
+
+        var result = RunGenerator(source);
+        Assert.Single(result.Diagnostics, d => d.Id == "FKF511");
+    }
+
+    [Fact]
     public void Condition_NotAccessible_EmitsFKF512()
     {
         const string source = """
@@ -367,7 +489,8 @@ public sealed class ConditionalMappingTests : GeneratorTestBase
 
         var result = RunGenerator(source);
         AssertNoErrors(result);
-        var generated = AssertGeneratedFiles(result, 2);
+        // The helper class has nothing to implement, so only the consuming class gets a file
+        var generated = AssertSingleGeneratedFile(result);
         // Condition method lives on the included class, so the call must be qualified
         Assert.Contains("ConditionHelpers.IsPositive(source)", generated);
     }
@@ -410,7 +533,7 @@ public sealed class ConditionalMappingTests : GeneratorTestBase
 
         var result = RunGenerator(source);
         Assert.Single(result.Diagnostics, d => d.Id == "FKF513");
-        var generated = AssertGeneratedFiles(result, 3);
+        var generated = AssertSingleGeneratedFile(result);
         // First included class in [ForgeUses] wins
         Assert.Contains("ConditionHelpersA.IsPositive(source)", generated);
     }

@@ -588,6 +588,229 @@ public sealed class SnapshotTests : GeneratorTestBase
         AssertSnapshot(personOutput);
     }
 
+    [Fact]
+    public void InheritedForgeMapOptions()
+    {
+        // [ForgeMap] options declared on base types of the source and destination, and a condition
+        // method whose parameter is the source's base type.
+        const string source = """
+            using FreakyKit.Forge;
+            namespace TestNs
+            {
+                public class SourceBase
+                {
+                    [ForgeMap("Name", IgnoreIfNull = ForgePolicy.True)]
+                    public string? Name { get; set; }
+                    [ForgeMap("Age", DefaultValue = 0)]
+                    public int? Age { get; set; }
+                }
+                public class Source : SourceBase { public int Score { get; set; } }
+
+                public class DestBase
+                {
+                    [ForgeMap("Score", Condition = "HasScore")]
+                    public int Score { get; set; }
+                }
+                public class Dest : DestBase
+                {
+                    public string Name { get; set; } = "";
+                    public int Age { get; set; }
+                }
+
+                [Forge]
+                public static partial class MyForges
+                {
+                    public static partial Dest ToDest(Source source);
+
+                    public static bool HasScore(SourceBase source) => source.Age != null;
+                }
+            }
+            """;
+
+        var result = RunGenerator(source);
+        AssertNoErrors(result);
+        var generated = AssertSingleGeneratedFile(result);
+        AssertSnapshot(generated);
+    }
+
+    [Fact]
+    public void SharedMemberDecisions()
+    {
+        // A profile assigns Home through its nested forge method, which the consuming class can't call itself; the
+        // consuming class also skips a collection whose elements need its own (disabled) nested forge method, and a
+        // destination property with a private setter.
+        const string source = """
+            using System.Collections.Generic;
+            using FreakyKit.Forge;
+            namespace TestNs
+            {
+                public class Address { public string City { get; set; } = ""; }
+                public class AddressDto { public string City { get; set; } = ""; }
+                public class Order { public int Id { get; set; } }
+                public class OrderDto { public int Id { get; set; } }
+                public class SrcBase { public Address Home { get; set; } = new(); }
+                public class Src : SrcBase
+                {
+                    public int Id { get; set; }
+                    public string Status { get; set; } = "";
+                    public List<Order> Orders { get; set; } = new();
+                }
+                public class DstBase { public AddressDto Home { get; set; } = new(); }
+                public class Dst : DstBase
+                {
+                    public int Id { get; set; }
+                    public string Status { get; private set; } = "";
+                    public List<OrderDto> Orders { get; set; } = new();
+                }
+
+                [Forge]
+                public static partial class BaseForges
+                {
+                    [ForgeMethod(AllowNestedForging = true)]
+                    public static partial DstBase ToBase(SrcBase source);
+                    public static partial AddressDto ToAddress(Address source);
+                }
+
+                [Forge, ForgeIncludes(typeof(BaseForges))]
+                public static partial class MyForges
+                {
+                    public static partial OrderDto ToOrder(Order source);
+                    public static partial Dst ToDst(Src source);
+                }
+            }
+            """;
+
+        var result = RunGenerator(source);
+        AssertNoErrors(result);
+        var generated = result.RunResult.GeneratedTrees
+            .Select(t => t.GetText().ToString())
+            .Single(t => t.Contains("partial class MyForges"));
+        AssertSnapshot(generated);
+    }
+
+    [Fact]
+    public void HandWrittenImplementation()
+    {
+        // Hand-written forge-shaped methods (ToAddress, Map(B)) and a hand-written hook: only To and Map(A) are
+        // generated, To calls the hand-written ToAddress, and no forwarders are emitted for the hand-written ones.
+        const string source = """
+            using FreakyKit.Forge;
+            namespace TestNs
+            {
+                public class Address { public string City { get; set; } = ""; }
+                public class AddressDto { public string City { get; set; } = ""; }
+                public class A { public string Name { get; set; } = ""; }
+                public class B { public string Name { get; set; } = ""; }
+                public class Src { public string Name { get; set; } = ""; public Address Home { get; set; } = new(); }
+                public class Dst { public string Name { get; set; } = ""; public AddressDto Home { get; set; } = new(); }
+
+                [Forge]
+                public static partial class MyForges
+                {
+                    [ForgeMethod(AllowNestedForging = true)]
+                    public static partial Dst To(Src source);
+
+                    public static partial AddressDto ToAddress(Address source);
+                    public static partial AddressDto ToAddress(Address source) => new AddressDto { City = source.City.Trim() };
+
+                    public static partial Dst Map(A source);
+                    public static partial Dst Map(B source);
+                    public static partial Dst Map(B source) => new Dst { Name = source.Name };
+
+                    static partial void OnAfterTo(Src source, Dst result);
+                    static partial void OnAfterTo(Src source, Dst result) => result.Name = result.Name.Trim();
+                }
+            }
+            """;
+
+        var result = RunGenerator(source);
+        AssertNoErrors(result);
+        var generated = AssertSingleGeneratedFile(result);
+        AssertSnapshot(generated);
+    }
+
+    [Fact]
+    public void GenericForgeMethods()
+    {
+        // Generic forge methods: a wrapper (own members copied, payload member / list / dictionary through the
+        // mapper), a record bound through its constructor, a collection projection, constraints repeated on the
+        // implementation and the extension forwarder, and a generic after-hook.
+        const string source = """
+            using System;
+            using System.Collections.Generic;
+            using FreakyKit.Forge;
+            namespace TestNs
+            {
+                public class ApiResponse<T>
+                {
+                    public int Status { get; set; }
+                    public T? Data { get; set; }
+                    public List<T> Items { get; set; } = new();
+                    public Dictionary<string, T> ByKey { get; set; } = new();
+                }
+                public record Result<T>(bool Ok, T Value);
+
+                [Forge]
+                public static partial class Wrappers
+                {
+                    public static partial ApiResponse<TOut> ToResponse<TIn, TOut>(ApiResponse<TIn> source, Func<TIn, TOut> map)
+                        where TOut : class;
+                    static partial void OnAfterToResponse<TIn, TOut>(ApiResponse<TIn> source, ApiResponse<TOut> result) where TOut : class;
+
+                    public static partial Result<TOut> ToResult<TIn, TOut>(Result<TIn> source, Func<TIn, TOut> map);
+
+                    public static partial List<TOut> MapAll<TIn, TOut>(List<TIn> source, Func<TIn, TOut> map);
+                }
+            }
+            """;
+
+        var result = RunGenerator(source);
+        AssertNoErrors(result);
+        var generated = AssertSingleGeneratedFile(result);
+        AssertSnapshot(generated);
+    }
+
+    [Fact]
+    public void GenericUpdateAndProfiles()
+    {
+        // A generic update method, and a consumer inheriting from a generic [ForgeIncludes] profile: the profile's
+        // fields are mapped through its mapper, which the inherited assignments call as the consumer's mapper.
+        const string source = """
+            using System;
+            using System.Collections.Generic;
+            using FreakyKit.Forge;
+            namespace TestNs
+            {
+                public class Box<T> { public int Version { get; set; } public T? Value { get; set; } }
+                public class Page<T> { public T First = default!; public List<T> Rows = new(); }
+                public class PageDto<T> { public T First = default!; public List<T> Rows = new(); }
+                public class SearchPage<T> : Page<T> { public string Query { get; set; } = ""; }
+                public class SearchPageDto<T> : PageDto<T> { public string Query { get; set; } = ""; }
+
+                [Forge]
+                public static partial class Profiles
+                {
+                    [ForgeMethod(ShouldIncludeFields = true)]
+                    public static partial PageDto<TOut> ToPage<TIn, TOut>(Page<TIn> source, Func<TIn, TOut> map);
+                }
+
+                [Forge, ForgeIncludes(typeof(Profiles))]
+                public static partial class Mappers
+                {
+                    public static partial void Apply<TIn, TOut>(Box<TIn> source, Box<TOut> dest, Func<TIn, TOut> map);
+                    public static partial SearchPageDto<B> ToSearch<A, B>(SearchPage<A> page, Func<A, B> convert);
+                }
+            }
+            """;
+
+        var result = RunGenerator(source);
+        AssertNoErrors(result);
+        var generated = result.RunResult.GeneratedTrees
+            .Select(t => t.GetText().ToString())
+            .Single(t => t.Contains("class Mappers"));
+        AssertSnapshot(generated);
+    }
+
     private static int CountOccurrences(string text, string substring)
     {
         int count = 0;

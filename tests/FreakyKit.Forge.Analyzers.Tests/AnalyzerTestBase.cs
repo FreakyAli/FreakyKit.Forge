@@ -17,7 +17,7 @@ namespace FreakyKit.Forge.Analyzers.Tests;
 /// </summary>
 public abstract class AnalyzerTestBase
 {
-    private static readonly IReadOnlyList<MetadataReference> BaseReferences = BuildBaseReferences();
+    protected static readonly IReadOnlyList<MetadataReference> BaseReferences = BuildBaseReferences();
 
     private static IReadOnlyList<MetadataReference> BuildBaseReferences()
     {

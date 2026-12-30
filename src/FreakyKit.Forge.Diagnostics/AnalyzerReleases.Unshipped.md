@@ -11,6 +11,7 @@ FKF010 | FreakyKit.Forge.Mode | Warning | Private forge method ignored
 FKF011 | FreakyKit.Forge.Mode | Info | Private visibility enabled
 FKF020 | FreakyKit.Forge.MethodShape | Error | Forge method declares a body
 FKF021 | FreakyKit.Forge.MethodShape | Warning | ForgeMethod has invalid shape
+FKF022 | FreakyKit.Forge.MethodShape | Info | Forge-shaped method implemented by hand
 FKF030 | FreakyKit.Forge.MethodShape | Error | Forge method name overloaded
 FKF040 | FreakyKit.Forge.MethodShape | Info | Update mode activated
 FKF041 | FreakyKit.Forge.MethodShape | Error | Update destination has no settable members
@@ -32,6 +33,7 @@ FKF110 | FreakyKit.Forge.MemberMatching | Error | Strict: destination member mis
 FKF111 | FreakyKit.Forge.MemberMatching | Error | Strict: source member unused
 FKF112 | FreakyKit.Forge.MemberMatching | Warning | ForgeMap target is the member's own name
 FKF113 | FreakyKit.Forge.MemberMatching | Info | Member not accessible to generated code
+FKF114 | FreakyKit.Forge.MemberMatching | Error | Strict: read-only destination member
 FKF200 | FreakyKit.Forge.TypeSafety | Error | Incompatible member types
 FKF201 | FreakyKit.Forge.TypeSafety | Warning | Nullable value type to non-nullable mapping
 FKF202 | FreakyKit.Forge.TypeSafety | Info | Nullable mapping applied
@@ -94,6 +96,9 @@ FKF541 | FreakyKit.Forge.Includes | Info | Included init-only assignment skipped
 FKF542 | FreakyKit.Forge.Includes | Info | Included assignment deduplicated (diamond include)
 FKF543 | FreakyKit.Forge.Includes | Warning | Included profile method could not be extracted
 FKF544 | FreakyKit.Forge.MemberMatching | Warning | Flattening path type mismatch
+FKF545 | FreakyKit.Forge.MethodShape | Error | Unsupported generic forge method
+FKF546 | FreakyKit.Forge.MethodShape | Warning | Mapper parameter is not used
+FKF547 | FreakyKit.Forge.Includes | Warning | Included profile assignment needs a mapper
 FKF700 | FreakyKit.Forge.TypeSafety | Error | Dictionary key type is not string
 FKF701 | FreakyKit.Forge.TypeSafety | Error | Unsupported dictionary value type
 FKF702 | FreakyKit.Forge.TypeSafety | Error | MissingKeyPolicy.ReturnNull on non-nullable type

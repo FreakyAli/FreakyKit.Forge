@@ -265,6 +265,22 @@ public static partial class AuditForges
 }
 ```
 
+The same declare-then-implement pair works for a whole forge-shaped method you'd rather write yourself. Forge skips it (FKF022, Info), and generated methods can still call it as a nested forge method:
+
+```csharp
+[Forge]
+public static partial class AuditForges
+{
+    [ForgeMethod(AllowNestedForging = true)]
+    public static partial AuditDto ToDto(AuditEntry source);       // generated; calls ToUserDto for source.User
+
+    public static partial UserDto ToUserDto(User source);          // FKF022 — implemented below, not generated
+    public static partial UserDto ToUserDto(User source) => new() { Display = $"{source.First} {source.Last}" };
+}
+```
+
+Don't put `[ForgeMethod]` on a method you implement (FKF020).
+
 ---
 
 ## 12. Cross-Class Method Sharing with `[ForgeUses]`
@@ -295,6 +311,8 @@ public static partial class PersonForges
 }
 ```
 
+Shared methods are called from `PersonForges`, so they must be `public` or `internal` — a `private` method on `AddressForges` isn't used (FKF200). Without `AllowNestedForging = true`, the members are skipped and FKF300 says which forge method was available.
+
 ---
 
 ## 13. Strict Mapping (Drift Detection)
@@ -309,6 +327,7 @@ public static partial class StrictForges
     public static partial PersonDto ToDto(Person source);
     // FKF110 error if Dest has unmapped members
     // FKF111 error if Source has unused members
+    // FKF114 error if a Dest member matches by name but can't be assigned (get-only, private set)
 
     // Use [ForgeIgnore] to explicitly exclude intentionally unmapped members
 }
@@ -343,6 +362,8 @@ public static partial class PersonForges
 }
 // Generates: if (CanUpdateSalary(source)) __result.Salary = source.Salary;
 ```
+
+The condition's parameter may be a base class or interface of the source, so one method can guard several derived source types (`bool CanUpdateSalary(EmployeeBase source)`). `[ForgeMap]` options on a base DTO member apply to every derived DTO, and a condition declared on a `[ForgeIncludes]` profile class is found from the forge classes that include it.
 
 ---
 
@@ -533,6 +554,8 @@ public static partial class PersonForges
 
 The included method must be generatable on its own. If it has errors (for example, `BaseDto` is abstract and has no viable constructor), nothing is inherited from it and the consuming method gets FKF543.
 
+The included method keeps its own options: if it has `AllowFlattening = true` or `AllowNestedForging = true`, the members it maps that way are inherited even though the consuming method has neither — no FKF100/FKF101/FKF200/FKF300 for them.
+
 Combine with `[ForgeUses]` for both inheritance and cross-class nested forging:
 
 ```csharp
@@ -558,5 +581,61 @@ public static partial class PersonForges
     // Id, CreatedAt inherited from BaseForges
     // Name mapped locally
     // Home mapped via AddressForges.ToAddressDto (nested forge)
+}
+```
+
+---
+
+## 23. Generic Wrappers (`ApiResponse<T>`, `Result<T>`, `PagedList<T>`)
+
+One generic forge method maps a wrapper for every payload type. Pass the payload mapper as a `Func<TIn, TOut>`: a forge method group or a lambda.
+
+```csharp
+public class ApiResponse<T>
+{
+    public int Status { get; set; }
+    public T? Data { get; set; }
+    public List<T> Items { get; set; } = new();
+}
+public record Result<T>(bool Ok, T Value);
+
+[Forge]
+public static partial class Wrappers
+{
+    public static partial ApiResponse<TOut> ToResponse<TIn, TOut>(ApiResponse<TIn> source, Func<TIn, TOut> map);
+    public static partial Result<TOut> ToResult<TIn, TOut>(Result<TIn> source, Func<TIn, TOut> map);
+}
+
+ApiResponse<PersonDto> people = Wrappers.ToResponse(personResponse, PersonForges.ToDto);
+ApiResponse<OrderDto> orders = orderResponse.ToResponse(OrderForges.ToDto);    // extension forwarder
+ApiResponse<string> names = personResponse.ToResponse(p => p.Name);
+Result<PersonDto> result = Wrappers.ToResult(personResult, PersonForges.ToDto);  // record: through the constructor
+```
+
+`Status` is copied. `Data` is mapped with `map` (a null `Data` stays null and isn't passed to `map`). `Items` is mapped element by element. Generic methods can't generate an expression property (FKF545). A mapper that nothing calls gets FKF546. See [Generic Method](generator.md#generic-method).
+
+Update an existing wrapper in place with a generic update method (source, destination, then the mappers):
+
+```csharp
+public static partial void Apply<TIn, TOut>(ApiResponse<TIn> source, ApiResponse<TOut> dest, Func<TIn, TOut> map);
+
+personResponse.Apply(existingDtoResponse, PersonForges.ToDto);
+```
+
+Share a generic base mapping through `[ForgeIncludes]`: the profile's type arguments are inferred from each consuming method, and its mapper calls use the consuming method's mapper with the same types (FKF547 when it has none):
+
+```csharp
+[Forge]
+public static partial class PageProfiles
+{
+    [ForgeMethod(ShouldIncludeFields = true)]
+    public static partial PageDto<TOut> ToPage<TIn, TOut>(Page<TIn> source, Func<TIn, TOut> map);
+}
+
+[Forge, ForgeIncludes(typeof(PageProfiles))]
+public static partial class SearchForges
+{
+    // SearchPage<T> : Page<T>, SearchPageDto<T> : PageDto<T>: the Page fields are inherited and call 'convert'
+    public static partial SearchPageDto<B> ToSearch<A, B>(SearchPage<A> page, Func<A, B> convert);
 }
 ```

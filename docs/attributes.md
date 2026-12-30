@@ -96,7 +96,7 @@ Marks a static partial class as a forge class. The source generator discovers al
 
 Controls which methods in the class are treated as forge methods.
 
-- **`ForgeMode.Implicit`** — all properly-shaped static partial methods are automatically treated as forge methods. No additional attributes needed on methods.
+- **`ForgeMode.Implicit`** — all properly-shaped static partial methods are automatically treated as forge methods. No additional attributes needed on methods. A method you implement yourself (a declaration plus a hand-written implementation part) is left alone and reported as FKF022 (Info).
 - **`ForgeMode.Explicit`** — only methods explicitly decorated with `[ForgeMethod]` are treated as forge methods. Unmarked candidate methods emit `FKF002`.
 
 ```csharp
@@ -181,7 +181,7 @@ Declares that a forge class uses (includes) methods from other forge classes dur
 
 #### `ForgeClasses` (`params Type[]`)
 
-The forge classes to include for method discovery. Order matters: the first class that has a matching method wins. All included classes must be decorated with `[Forge]`. Included classes may be nested inside other classes (`typeof(Mappers.AddressForges)`). Nested forge methods, `[ForgeConverter]` methods, condition methods, and polymorphic targets found in an included class are called with their fully qualified class name.
+The forge classes to include for method discovery. Order matters: the first class that has a matching method wins. All included classes must be decorated with `[Forge]`. Included classes may be nested inside other classes (`typeof(Mappers.AddressForges)`). Nested forge methods, `[ForgeConverter]` methods, condition methods, and polymorphic targets found in an included class are called with their fully qualified class name. Because that call is emitted in the consuming forge class, nested forge and converter methods on an included class must be accessible to it (`public`, or `internal` in the same assembly or one that grants `[InternalsVisibleTo]`); a `private` one is not used, and a member that only it could map is reported as **FKF200**.
 
 ```csharp
 [Forge]
@@ -245,6 +245,8 @@ Unlike `[ForgeUses]` (which enables cross-class method discovery for nested forg
 
 Included profile classes may be nested inside other classes (`typeof(Profiles.BaseForges)`).
 
+The profile method maps with its own `[ForgeMethod]` options, converters and `[ForgeUses]` classes. A member the consuming method can't map itself — say the profile flattens `Customer.Name` into `CustomerName`, or calls its own nested forge method for `Home` — is covered by the inherited assignment: it isn't reported as unmapped (FKF100/FKF110) or as an error (FKF200), and the source members it reads aren't reported as unused (FKF101/FKF111).
+
 ### Properties
 
 #### `ForgeClasses` (`params Type[]`)
@@ -273,6 +275,39 @@ public static partial class PersonForges
 **Assignment priority:** Local assignments always take precedence over inherited ones. When a destination member is mapped by both the local method and an included method, the local mapping wins and an informational **FKF537** diagnostic is emitted.
 
 **Diamond includes:** When multiple included classes inherit from a common base (A includes B and C, both B and C include D), assignments from D appear only once — the first occurrence wins.
+
+**Generic profile methods:** see [Generic profile methods](#generic-profile-methods) below.
+
+**Condition methods:** Included profile classes are also searched for `[ForgeMap(Condition = ...)]` methods, after the forge class itself and its `[ForgeUses]` classes. A base DTO member guarded by a condition the profile declares keeps its guard when a derived forge maps that member locally — the method is called by its fully qualified name, and its base-type parameter accepts the derived source (see [`Condition`](#condition-string-default-null)).
+
+### Generic profile methods
+
+A profile method can be a [generic forge method](generator.md#generic-method). Its type arguments are inferred from the consuming method's source and destination types, or from a base type or interface of them with the same generic definition, and the profile is decided for those types:
+
+```csharp
+public class Envelope<T> { public Meta Meta { get; set; } = new(); public T? Body { get; set; } }
+public class EnvelopeDto<T> { public string MetaAuthor { get; set; } = ""; public T? Body { get; set; } }
+public class OrderEnvelope : Envelope<Order> { public string Channel { get; set; } = ""; }
+public class OrderEnvelopeDto : EnvelopeDto<Order> { public string Channel { get; set; } = ""; }
+
+[Forge]
+public static partial class Profiles
+{
+    [ForgeMethod(AllowFlattening = true)]
+    public static partial EnvelopeDto<T> ToEnvelope<T>(Envelope<T> source);
+}
+
+[Forge, ForgeIncludes(typeof(Profiles))]
+public static partial class OrderForges
+{
+    public static partial OrderEnvelopeDto ToDto(OrderEnvelope source);
+    // T = Order: MetaAuthor = source.Meta?.Author is inherited
+}
+```
+
+The profile doesn't apply (FKF536 when nothing else does) when a type parameter can't be inferred, is inferred as two different types, or breaks its constraints.
+
+An inherited assignment that calls one of the profile's `Func<TIn, TOut>` mappers calls the consuming method's mapper with the same types instead, so a generic consuming method passes its own mapper through (`SearchPageDto<B> ToSearch<A, B>(SearchPage<A> page, Func<A, B> convert)` inheriting from `PageDto<TOut> ToPage<TIn, TOut>(Page<TIn> source, Func<TIn, TOut> map)` calls `convert`). When the consuming method has no mapper with those types, that member isn't inherited (**FKF547**).
 
 ### Combining with `[ForgeUses]`
 
@@ -304,6 +339,7 @@ public static partial class PersonForges
 | `FKF541` | Info | Inherited init-only assignment skipped in update method |
 | `FKF542` | Info | Inherited assignment deduplicated (diamond include) |
 | `FKF543` | Warning | Compatible included method has errors — none of its assignments are inherited |
+| `FKF547` | Warning | Inherited assignment skipped — it calls a generic profile's mapper the consuming method has no counterpart for |
 
 ---
 
@@ -362,9 +398,9 @@ public static partial class MyForges
 
 #### `AllowNestedForging` (`bool`, default: `false`)
 
-When true, the generator calls an existing forge method to convert nested types whose names match but whose types differ. When false, a type mismatch where a forge method exists emits `FKF300`.
+When true, the generator calls an existing forge method to convert nested types whose names match but whose types differ. When false, a type mismatch where a forge method exists emits `FKF300` and the member is skipped.
 
-Also enables collection mapping with different element types via `.Select()`.
+Also enables collection mapping with different element types via `.Select()`. When false, a collection or dictionary member whose elements / values only a nested forge method could map gets `FKF300` and is skipped too (unless a `[ForgeConverter]` maps the elements).
 
 ```csharp
 [Forge]
@@ -535,6 +571,7 @@ When true, unmapped destination members and unused source members are reported a
 
 - Unmapped destination members emit **FKF110** (Error) instead of FKF100 (Warning)
 - Unused source members emit **FKF111** (Error) instead of FKF101 (Warning)
+- Destination members that match a source member by name but can't be assigned (get-only, `private set`, init-only in an update method) emit **FKF114** (Error) instead of FKF107 (Info)
 
 Use `[ForgeIgnore]` to explicitly exclude members that are intentionally unmapped.
 
@@ -813,15 +850,17 @@ Like `IgnoreIfNull`, `IgnoreIfDefault` can't be applied to an `init`-only or `re
 
 #### `Condition` (`string?`, default: `null`)
 
-When set, specifies the name of a static method that determines whether this member should be assigned. The method must accept the source type as a parameter and return `bool`. When the method returns `false`, the assignment is skipped.
+When set, specifies the name of a static method that determines whether this member should be assigned. The method must accept the source and return `bool`. When the method returns `false`, the assignment is skipped.
 
 Useful for conditional PATCH updates or complex validation logic. The method must be:
 - Static
 - Accessible (public or internal)
-- Accept exactly one parameter of the source type
+- Accept exactly one parameter: the source type, or a base class or interface of it (one condition can serve several derived source types)
 - Return `bool`
 
-Resolution first looks on the current forge class, then falls back to classes listed in `[ForgeUses]`, in declaration order — the same lookup used for nested forge and converter methods. If the name matches a method in more than one included class, the first one wins and **FKF513** (warning) reports which class was used and which was shadowed, so the choice is never silent.
+Resolution first looks on the current forge class, then falls back to classes listed in `[ForgeUses]`, in declaration order (the same lookup used for nested forge and converter methods), then to `[ForgeIncludes]` profile classes. If the name matches a method in more than one included class, the first one wins and **FKF513** (warning) reports which class was used and which was shadowed, so the choice is never silent.
+
+Like every `[ForgeMap]` option, `Condition` applies when the attributed member is inherited from a base type of the source or destination.
 
 `Condition` has no expression-tree equivalent: if the method also has `GenerateExpression = true`, the conditioned member is omitted from the generated `Expression` property and **FKF506** (Info) is emitted — the imperative method still applies the guard normally.
 
@@ -1386,7 +1425,7 @@ A method is a valid forge method candidate if it is:
 2. `partial` (declaration only — no body)
 3. Returns a non-void type (the destination), OR is void with 2 parameters (update mode)
 4. Has exactly one parameter (create mode) or exactly two parameters (update mode)
-5. Has no type parameters (not generic)
+5. Or is **generic**: declares type parameters and takes the source (and, returning `void`, the destination) followed by `Func<TIn, TOut>` mapper parameters — see [Generic Method](generator.md#generic-method)
 
 ---
 
