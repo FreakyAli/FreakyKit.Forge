@@ -232,7 +232,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
     {
         string selectPart;
         if (elementForgeMethod != null)
-            selectPart = $"{sourceAccessor}.Select(x => {elementForgeMethod}(x))";
+            selectPart = $"{sourceAccessor}.Select({ElementVariable} => {elementForgeMethod}({ElementVariable}))";
         else
             selectPart = sourceAccessor;
 
@@ -561,6 +561,24 @@ public sealed class ForgeGenerator : IIncrementalGenerator
     /// → expression property generation → validation. Emits diagnostics for shape violations, member
     /// conflicts, and type mismatches. Returns null model on critical errors; diagnostics are always populated.
     /// </summary>
+    // Names of the temporaries generated code declares for the method being extracted (a Select lambda's element,
+    // a dictionary entry): "x" and "__kvp" unless a parameter of the method has that name. Thread-static because
+    // extraction is synchronous per forge class and a profile method is extracted inside its consuming method.
+    [ThreadStatic] private static string? t_elementVariable;
+    [ThreadStatic] private static string? t_entryVariable;
+    private static string ElementVariable => t_elementVariable ?? "x";
+    private static string EntryVariable => t_entryVariable ?? "__kvp";
+
+    /// <summary><paramref name="preferred"/>, or a numbered variant of it no parameter is named (parameter names may carry an <c>@</c>).</summary>
+    internal static string TemporaryName(string preferred, IEnumerable<string> parameterNames)
+    {
+        var taken = new HashSet<string>(parameterNames.Select(n => n.TrimStart('@')));
+        var name = preferred;
+        for (int i = 1; taken.Contains(name); i++)
+            name = $"__{preferred.TrimStart('_')}{i}";
+        return name;
+    }
+
     private static (ForgeMethodModel? Model, List<DiagnosticInfo> Diagnostics) ExtractForgeMethod(
         IMethodSymbol method,
         INamedTypeSymbol forgeClass,
@@ -568,6 +586,28 @@ public sealed class ForgeGenerator : IIncrementalGenerator
         System.Threading.CancellationToken ct,
         IReadOnlyList<string>? includedForgeClasses = null,
         IReadOnlyList<string>? includedProfileClasses = null)
+    {
+        var (previousElement, previousEntry) = (t_elementVariable, t_entryVariable);
+        var parameterNames = method.Parameters.Select(p => p.Name).ToList();
+        t_elementVariable = TemporaryName("x", parameterNames);
+        t_entryVariable = TemporaryName("__kvp", parameterNames);
+        try
+        {
+            return ExtractForgeMethodWithMappers(method, forgeClass, compilation, ct, includedForgeClasses, includedProfileClasses);
+        }
+        finally
+        {
+            (t_elementVariable, t_entryVariable) = (previousElement, previousEntry);
+        }
+    }
+
+    private static (ForgeMethodModel? Model, List<DiagnosticInfo> Diagnostics) ExtractForgeMethodWithMappers(
+        IMethodSymbol method,
+        INamedTypeSymbol forgeClass,
+        Microsoft.CodeAnalysis.Compilation compilation,
+        System.Threading.CancellationToken ct,
+        IReadOnlyList<string>? includedForgeClasses,
+        IReadOnlyList<string>? includedProfileClasses)
     {
         // Generic forge methods: the mapper parameters (Func<TIn, TOut>) map whatever only they can map
         var mappers = ForgeMatching.GetMappers(method);
@@ -613,7 +653,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
         bool isUpdate = IsUpdateMethodShape(method);
         var methodKind = isUpdate ? ForgeMethodKind.Update : ForgeMethodKind.Create;
 
-        var srcParamName = method.Parameters[0].Name;
+        var srcParamName = ForgeMatching.EscapeIdentifier(method.Parameters[0].Name);
 
         // FKF545: what generic forge methods can't do
         if (method.TypeParameters.Length > 0)
@@ -733,7 +773,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
         {
             sourceType = method.Parameters[0].Type as INamedTypeSymbol;
             destType = method.Parameters[1].Type as INamedTypeSymbol;
-            destParameterName = method.Parameters[1].Name;
+            destParameterName = ForgeMatching.EscapeIdentifier(method.Parameters[1].Name);
 
             // FKF040: info about update mode
             diagnostics.Add(DiagnosticInfo.Create(
@@ -1048,6 +1088,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
             bool memberIgnoreIfDefault = (srcSymbolForNull != null && GetForgeIgnoreIfDefault(srcSymbolForNull))
                 || (destSymbolForNull != null && GetForgeIgnoreIfDefault(destSymbolForNull));
             string? conditionMethodName = GetForgeConditionMethod(srcSymbolForNull) ?? GetForgeConditionMethod(destSymbolForNull);
+            string? conditionArgumentType = null;
 
             // Validate condition method if specified
             if (conditionMethodName != null)
@@ -1097,6 +1138,11 @@ public sealed class ForgeGenerator : IIncrementalGenerator
                 else
                 {
                     conditionMethodName = qualifiedConditionMethodName;
+                    // With overloads, the call passes the source as the validated overload's parameter type, so overload
+                    // resolution can't pick another one (a more specific one with another return type, or an ambiguous pair)
+                    if (TypeIdentity(conditionMethod.Parameters[0].Type) != TypeIdentity(sourceType) &&
+                        conditionMethod.ContainingType.GetMembers(conditionMethod.Name).OfType<IMethodSymbol>().Count() > 1)
+                        conditionArgumentType = conditionMethod.Parameters[0].Type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
                 }
             }
 
@@ -1228,6 +1274,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
                     expressionAssignment: exprAssign,
                     ignoreIfDefault: memberIgnoreIfDefault,
                     conditionMethodName: conditionMethodName,
+                    conditionArgumentType: conditionArgumentType,
                     sourceMemberName: srcMember.Name,
                     sourceMemberType: srcMember.Type.ToDisplayString()));
             }
@@ -1279,6 +1326,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
                     expressionAssignment: excludeFromExpression ? null : expressionExpr,
                     ignoreIfDefault: memberIgnoreIfDefault,
                     conditionMethodName: conditionMethodName,
+                    conditionArgumentType: conditionArgumentType,
                     sourceMemberName: srcMember.Name,
                     sourceMemberType: srcMember.Type.ToDisplayString()));
             }
@@ -1360,6 +1408,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
                         expressionAssignment: excludeFromExpression ? null : ternaryExpr,
                         ignoreIfDefault: memberIgnoreIfDefault,
                         conditionMethodName: conditionMethodName,
+                        conditionArgumentType: conditionArgumentType,
                         sourceMemberName: srcMember.Name,
                         sourceMemberType: srcMember.Type.ToDisplayString()));
                 }
@@ -1384,6 +1433,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
                         expressionAssignment: excludeFromExpression ? null : castExpr,
                         ignoreIfDefault: memberIgnoreIfDefault,
                         conditionMethodName: conditionMethodName,
+                        conditionArgumentType: conditionArgumentType,
                         sourceMemberName: srcMember.Name,
                         sourceMemberType: srcMember.Type.ToDisplayString()));
                 }
@@ -1406,6 +1456,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
                     expressionAssignment: excludeFromExpression ? null : enumStringExpr,
                     ignoreIfDefault: memberIgnoreIfDefault,
                     conditionMethodName: conditionMethodName,
+                    conditionArgumentType: conditionArgumentType,
                     sourceMemberName: srcMember.Name,
                     sourceMemberType: srcMember.Type.ToDisplayString()));
             }
@@ -1421,6 +1472,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
                     isInitOnly: initOnly,
                     ignoreIfDefault: memberIgnoreIfDefault,
                     conditionMethodName: conditionMethodName,
+                    conditionArgumentType: conditionArgumentType,
                     sourceMemberName: srcMember.Name,
                     sourceMemberType: srcMember.Type.ToDisplayString()));
             }
@@ -1512,6 +1564,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
                     nestedForgeNullFallback: nullFallbackInt,
                     ignoreIfDefault: memberIgnoreIfDefault,
                     conditionMethodName: conditionMethodName,
+                    conditionArgumentType: conditionArgumentType,
                     sourceMemberName: srcMember.Name,
                     sourceMemberType: srcMember.Type.ToDisplayString()));
             }
@@ -1546,6 +1599,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
                     isInitOnly: initOnly,
                     ignoreIfDefault: memberIgnoreIfDefault,
                     conditionMethodName: conditionMethodName,
+                    conditionArgumentType: conditionArgumentType,
                     sourceMemberName: srcMember.Name,
                     sourceMemberType: srcMember.Type.ToDisplayString()));
             }
@@ -1573,6 +1627,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
                     isInitOnly: initOnly,
                     ignoreIfDefault: memberIgnoreIfDefault,
                     conditionMethodName: conditionMethodName,
+                    conditionArgumentType: conditionArgumentType,
                     sourceMemberName: srcMember.Name,
                     sourceMemberType: srcMember.Type.ToDisplayString()));
             }
@@ -1601,6 +1656,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
                     expressionAssignment: excludeFromExpression ? null : srcAccessor,
                     ignoreIfDefault: memberIgnoreIfDefault,
                     conditionMethodName: conditionMethodName,
+                    conditionArgumentType: conditionArgumentType,
                     sourceMemberName: srcMember.Name,
                     sourceMemberType: srcMember.Type.ToDisplayString()));
             }
@@ -1658,6 +1714,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
                         nestedForgeNullFallback: nullFallbackInt,
                         ignoreIfDefault: memberIgnoreIfDefault,
                         conditionMethodName: conditionMethodName,
+                        conditionArgumentType: conditionArgumentType,
                         sourceMemberName: srcMember.Name,
                         sourceMemberType: srcMember.Type.ToDisplayString()));
                 }
@@ -1686,9 +1743,23 @@ public sealed class ForgeGenerator : IIncrementalGenerator
         var beforeName = $"OnBefore{method.Name}";
         var afterName = $"OnAfter{method.Name}";
 
-        foreach (var m in forgeClass.GetMembers().OfType<IMethodSymbol>())
+        foreach (var declared in forgeClass.GetMembers().OfType<IMethodSymbol>())
         {
-            if (m.IsStatic && m.IsPartialDefinition && m.ReturnsVoid && m.Name == beforeName &&
+            // A generic hook of a generic forge method may name its type parameters differently: compare its
+            // parameters once its type arguments are inferred from the forge method's types (the call infers the same)
+            var m = declared;
+            if (declared.IsGenericMethod && declared.IsStatic && declared.IsPartialDefinition && declared.ReturnsVoid &&
+                (declared.Name == beforeName || declared.Name == afterName))
+            {
+                var hookArguments = declared.Name == beforeName
+                    ? new ITypeSymbol[] { sourceType }
+                    : new ITypeSymbol[] { sourceType, destType };
+                if (ForgeMatching.TryConstructForParameters(declared, hookArguments) is not IMethodSymbol constructed)
+                    continue;
+                m = constructed;
+            }
+            bool isPartialDefinition = declared.IsPartialDefinition;
+            if (m.IsStatic && isPartialDefinition && m.ReturnsVoid && m.Name == beforeName &&
                 m.Parameters.Length == 1 &&
                 m.Parameters[0].RefKind == RefKind.None &&
                 m.Parameters[0].Type.ToDisplayString() == sourceType.ToDisplayString())
@@ -1699,7 +1770,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
                     GetSafeLocation(method),
                     beforeName, method.Name));
             }
-            if (m.IsStatic && m.IsPartialDefinition && m.ReturnsVoid && m.Name == afterName &&
+            if (m.IsStatic && isPartialDefinition && m.ReturnsVoid && m.Name == afterName &&
                 m.Parameters.Length == 2 &&
                 m.Parameters[0].RefKind == RefKind.None &&
                 m.Parameters[1].RefKind == RefKind.None &&
@@ -1767,19 +1838,20 @@ public sealed class ForgeGenerator : IIncrementalGenerator
         var srcShort = BuildShortTypeName(sourceCollType);
         var destShort = BuildShortTypeName(destCollType);
 
-        string elementTransform;
+        string? elementTransform;
         var srcElemDisplay = srcElemType.ToDisplayString();
         var destElemDisplay = destElemType.ToDisplayString();
+        var x = ElementVariable;
 
         if (srcElemDisplay == destElemDisplay)
         {
-            // Same element type — identity projection
-            elementTransform = "x => x";
+            // Same element type — identity projection (direct materialisation, no Select)
+            elementTransform = null;
         }
         else if (ForgeMatching.FindMapper(mappers, srcElemType, destElemType) is TypeMapper elementMapper)
         {
             // Generic forge method: the mapper parameter converts each element
-            elementTransform = $"x => {elementMapper.Name}(x)";
+            elementTransform = $"{x} => {elementMapper.Name}({x})";
             usedMappers?.Add(elementMapper.Name);
         }
         else
@@ -1787,12 +1859,12 @@ public sealed class ForgeGenerator : IIncrementalGenerator
             // Try to find a forge method that converts srcElem → destElem
             if (FindNestedForgeMethod(forgeClass, srcElemType, destElemType, out var nestedName, compilation, includedForgeClasses, diagnostics, method.Name) && nestedName != null)
             {
-                elementTransform = $"x => {nestedName}(x)";
+                elementTransform = $"{x} => {nestedName}({x})";
             }
             // Try to find a [ForgeConverter] method
             else if (FindConverterMethod(forgeClass, srcElemType, destElemType, out var converterName, compilation, includedForgeClasses) && converterName != null)
             {
-                elementTransform = $"x => {converterName}(x)";
+                elementTransform = $"{x} => {converterName}({x})";
             }
             else
             {
@@ -1824,7 +1896,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
         else
             suffix = ".ToList()";
 
-        string projExpr = elementTransform == "x => x"
+        string projExpr = elementTransform == null
             ? $"{srcParamName}{suffix}"  // direct materialisation (no transform needed)
             : $"{srcParamName}.Select({elementTransform}){suffix}";
 
@@ -1909,16 +1981,16 @@ public sealed class ForgeGenerator : IIncrementalGenerator
         else if (ForgeMatching.FindMapper(mappers, srcValType, destValType) is TypeMapper valueMapper)
         {
             // Generic forge method: the mapper parameter converts each value
-            valueTransform = $"{valueMapper.Name}(__kvp.Value)";
+            valueTransform = $"{valueMapper.Name}({EntryVariable}.Value)";
             usedMappers?.Add(valueMapper.Name);
         }
         else if (FindNestedForgeMethod(forgeClass, srcValType, destValType, out var nestedName, compilation, includedForgeClasses, diagnostics, method.Name) && nestedName != null)
         {
-            valueTransform = $"{nestedName}(__kvp.Value)";
+            valueTransform = $"{nestedName}({EntryVariable}.Value)";
         }
         else if (FindConverterMethod(forgeClass, srcValType, destValType, out var converterName, compilation, includedForgeClasses) && converterName != null)
         {
-            valueTransform = $"{converterName}(__kvp.Value)";
+            valueTransform = $"{converterName}({EntryVariable}.Value)";
         }
         else
         {
@@ -2492,7 +2564,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
                 _ => type.Name
             };
         }
-        return type.Name;
+        return type is ITypeParameterSymbol ? ForgeMatching.EscapeIdentifier(type.Name) : type.Name;
     }
 
     // ─── Circular nested forge detection ───────────────────────────────────────
@@ -2682,12 +2754,13 @@ public sealed class ForgeGenerator : IIncrementalGenerator
                     && assignment.CollectionMaterializer != null)
                 {
                     var visited = new HashSet<string> { method.MethodName };
-                    // Pass "x" as the outer accessor — the nested method's source param is substituted
+                    var element = TemporaryName("x", new[] { method.SourceParameterName });
+                    // Pass the lambda variable as the outer accessor — the nested method's source param is substituted
                     // with the lambda variable. sourceIsRefType=false: elements inside a Select are
                     // not null-guarded individually (the outer collection guard handles bulk-null).
                     var elementBody = InlineNestedExpression(
                         assignment.CollectionElementForgeMethod,
-                        outerAccessor: "x",
+                        outerAccessor: element,
                         sourceIsRefType: false,
                         lookup,
                         visited,
@@ -2715,7 +2788,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
                         // No null guard in expression form: EF can't translate `collection == null`, so it
                         // would evaluate it client-side — loading every child column and joining twice.
                         // A collection navigation is never null in SQL (missing rows project as empty).
-                        var selectExpr = $"{assignment.CollectionSourceAccessor}.Select(x => {elementBody}){assignment.CollectionMaterializer}";
+                        var selectExpr = $"{assignment.CollectionSourceAccessor}.Select({element} => {elementBody}){assignment.CollectionMaterializer}";
                         updated = assignment.WithExpressionAssignment(selectExpr);
                         anyUpdated = true;
                     }
@@ -2922,7 +2995,28 @@ public sealed class ForgeGenerator : IIncrementalGenerator
     /// </summary>
     internal static string SubstituteParam(string expr, string oldParam, string newAccessor)
     {
-        return Regex.Replace(expr, $@"\b{Regex.Escape(oldParam)}\b", newAccessor.Replace("$", "$$"));
+        // Lookarounds instead of \b so an escaped identifier (@event) is matched too
+        return Regex.Replace(expr, $@"(?<![\w@]){Regex.Escape(oldParam)}(?!\w)", newAccessor.Replace("$", "$$"));
+    }
+
+    /// <summary>
+    /// A profile method's assignment expression with its temporaries (<see cref="ElementVariable"/>,
+    /// <see cref="EntryVariable"/>, chosen against the profile method's parameters) renamed to the ones the
+    /// consuming method's parameters allow. A temporary never shares a name with a parameter of its method, and a
+    /// member access (<c>.x</c>) isn't touched, so every other occurrence of the name is the temporary.
+    /// </summary>
+    private static string RenameTemporaries(string expr, IMethodSymbol profileMethod, IMethodSymbol consumingMethod)
+    {
+        var profileParameters = profileMethod.Parameters.Select(p => p.Name).ToList();
+        var consumingParameters = consumingMethod.Parameters.Select(p => p.Name).ToList();
+        foreach (var preferred in new[] { "x", "__kvp" })
+        {
+            var profileName = TemporaryName(preferred, profileParameters);
+            var consumingName = TemporaryName(preferred, consumingParameters);
+            if (profileName != consumingName)
+                expr = Regex.Replace(expr, $@"(?<![\w.@]){Regex.Escape(profileName)}(?!\w)", consumingName);
+        }
+        return expr;
     }
 
     /// <summary>
@@ -3205,9 +3299,12 @@ public sealed class ForgeGenerator : IIncrementalGenerator
             }
             else
             {
+                // Same name the value transform was extracted with: "__kvp" unless a parameter has it
+                var entry = TemporaryName("__kvp", new[] { method.SourceParameterName }
+                    .Concat(method.ExtraArguments.Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries).Select(a => a.Trim())));
                 sb.AppendLine($"{indent}    var __result = new {concreteDictType}({method.SourceParameterName}.Count);");
-                sb.AppendLine($"{indent}    foreach (var __kvp in {method.SourceParameterName})");
-                sb.AppendLine($"{indent}        __result[__kvp.Key] = {valueTransform};");
+                sb.AppendLine($"{indent}    foreach (var {entry} in {method.SourceParameterName})");
+                sb.AppendLine($"{indent}        __result[{entry}.Key] = {valueTransform};");
                 sb.AppendLine($"{indent}    return __result;");
             }
             sb.AppendLine($"{indent}}}");
@@ -3418,7 +3515,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
 
                 if (assignment.ConditionMethodName != null)
                 {
-                    var methodCall = $"{assignment.ConditionMethodName}({method.SourceParameterName})";
+                    var methodCall = $"{assignment.ConditionMethodName}({ConditionArgument(assignment, method)})";
                     condition = condition != "" ? $"{condition} && {methodCall}" : methodCall;
                 }
 
@@ -3506,7 +3603,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
 
                 if (assignment.ConditionMethodName != null)
                 {
-                    var methodCall = $"{assignment.ConditionMethodName}({method.SourceParameterName})";
+                    var methodCall = $"{assignment.ConditionMethodName}({ConditionArgument(assignment, method)})";
                     condition = condition != "" ? $"{condition} && {methodCall}" : methodCall;
                 }
 
@@ -4110,6 +4207,12 @@ public sealed class ForgeGenerator : IIncrementalGenerator
         return includedForgeClasses.Concat(includedProfileClasses).Distinct().ToList();
     }
 
+    /// <summary>The argument of a condition call: the source, cast to the condition's parameter type when that differs.</summary>
+    private static string ConditionArgument(MemberAssignmentModel assignment, ForgeMethodModel method)
+        => assignment.ConditionArgumentType != null
+            ? $"({assignment.ConditionArgumentType}){method.SourceParameterName}"
+            : method.SourceParameterName;
+
     private static IMethodSymbol? ResolveConditionMethod(
         INamedTypeSymbol forgeClass,
         string conditionMethodName,
@@ -4328,10 +4431,10 @@ public sealed class ForgeGenerator : IIncrementalGenerator
     /// </summary>
     private static (string TypeParameters, string ExtraParameters, string ExtraArguments, string Constraints) BuildGenericSignature(IMethodSymbol method)
     {
-        var typeParameters = "<" + string.Join(", ", method.TypeParameters.Select(t => t.Name)) + ">";
+        var typeParameters = "<" + string.Join(", ", method.TypeParameters.Select(t => ForgeMatching.EscapeIdentifier(t.Name))) + ">";
         var mapperParameters = method.Parameters.Skip(ForgeMatching.FirstMapperIndex(method)).ToList();
-        var extraParameters = string.Concat(mapperParameters.Select(p => $", {p.Type.ToDisplayString(SignatureTypeFormat)} {p.Name}"));
-        var extraArguments = string.Concat(mapperParameters.Select(p => $", {p.Name}"));
+        var extraParameters = string.Concat(mapperParameters.Select(p => $", {p.Type.ToDisplayString(SignatureTypeFormat)} {ForgeMatching.EscapeIdentifier(p.Name)}"));
+        var extraArguments = string.Concat(mapperParameters.Select(p => $", {ForgeMatching.EscapeIdentifier(p.Name)}"));
 
         var constraints = new StringBuilder();
         foreach (var tp in method.TypeParameters)
@@ -4350,7 +4453,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
             if (tp.HasConstructorConstraint)
                 parts.Add("new()");
             if (parts.Count > 0)
-                constraints.Append($" where {tp.Name} : {string.Join(", ", parts)}");
+                constraints.Append($" where {ForgeMatching.EscapeIdentifier(tp.Name)} : {string.Join(", ", parts)}");
         }
         return (typeParameters, extraParameters, extraArguments, constraints.ToString());
     }
@@ -4360,7 +4463,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
     /// isn't passed to the mapper; the expression is <paramref name="nullFallback"/> instead (as for nested forge methods).
     /// </summary>
     private static string BuildMapperCall(string mapperName, string accessor, ITypeSymbol sourceType, string nullFallback)
-        => sourceType.IsValueType
+        => sourceType.IsValueType && sourceType.OriginalDefinition.SpecialType != SpecialType.System_Nullable_T
             ? $"{mapperName}({accessor})"
             : $"{accessor} != null ? {mapperName}({accessor}) : {nullFallback}";
 
@@ -4370,7 +4473,11 @@ public sealed class ForgeGenerator : IIncrementalGenerator
             return;
 
         sb.AppendLine();
-        sb.AppendLine($"{indent}/// <summary>Extension method forwarder to <see cref=\"{forgeClassName}.{method.MethodName}{method.TypeParameterList.Replace('<', '{').Replace('>', '}')}\"/>. Auto-generated by FreakyKit.Forge.</summary>");
+        // A cref names a generic method with placeholder type parameters (T1, T2, ...), as DocTypeReference does for types
+        var crefTypeParameters = method.TypeParameterList.Length == 0
+            ? ""
+            : "{" + string.Join(", ", Enumerable.Range(1, method.TypeParameterList.Count(c => c == ',') + 1).Select(i => $"T{i}")) + "}";
+        sb.AppendLine($"{indent}/// <summary>Extension method forwarder to <see cref=\"{forgeClassName}.{method.MethodName}{crefTypeParameters}\"/>. Auto-generated by FreakyKit.Forge.</summary>");
         sb.AppendLine($"{indent}[GeneratedCode(\"FreakyKit.Forge.Generator\", \"1.0.0\")]");
         sb.AppendLine($"{indent}[DebuggerStepThrough]");
 
@@ -4378,14 +4485,14 @@ public sealed class ForgeGenerator : IIncrementalGenerator
         {
             sb.AppendLine($"{indent}public static void {method.MethodName}{method.TypeParameterList}(this {method.SourceTypeShortName} {method.SourceParameterName}, {method.DestTypeShortName} {method.DestParameterName}{method.ExtraParameters}){method.ConstraintClauses}");
             sb.AppendLine($"{indent}{{");
-            sb.AppendLine($"{indent}    {forgeClassName}.{method.MethodName}({method.SourceParameterName}, {method.DestParameterName}{method.ExtraArguments});");
+            sb.AppendLine($"{indent}    {forgeClassName}.{method.MethodName}{method.TypeParameterList}({method.SourceParameterName}, {method.DestParameterName}{method.ExtraArguments});");
             sb.AppendLine($"{indent}}}");
         }
         else
         {
             sb.AppendLine($"{indent}public static {method.DestTypeShortName} {method.MethodName}{method.TypeParameterList}(this {method.SourceTypeShortName} {method.SourceParameterName}{method.ExtraParameters}){method.ConstraintClauses}");
             sb.AppendLine($"{indent}{{");
-            sb.AppendLine($"{indent}    return {forgeClassName}.{method.MethodName}({method.SourceParameterName}{method.ExtraArguments});");
+            sb.AppendLine($"{indent}    return {forgeClassName}.{method.MethodName}{method.TypeParameterList}({method.SourceParameterName}{method.ExtraArguments});");
             sb.AppendLine($"{indent}}}");
         }
     }
@@ -4467,9 +4574,9 @@ public sealed class ForgeGenerator : IIncrementalGenerator
                 ReportShadowedNestedForge(element.Method, forgeClass, srcElem, destElem, srcMemberName, diagnostics);
             var nestedName = elementMethodName;
             if (srcIsRefType)
-                expression = $"{srcAccessor} != null ? {srcAccessor}.Select(x => {nestedName}(x)){suffix} : {nullFallback}";
+                expression = $"{srcAccessor} != null ? {srcAccessor}.Select({ElementVariable} => {nestedName}({ElementVariable})){suffix} : {nullFallback}";
             else
-                expression = $"{srcAccessor}.Select(x => {nestedName}(x)){suffix}";
+                expression = $"{srcAccessor}.Select({ElementVariable} => {nestedName}({ElementVariable})){suffix}";
 
             info = new CollectionMappingInfo(
                 elementForgeMethod: nestedName,
@@ -4485,9 +4592,9 @@ public sealed class ForgeGenerator : IIncrementalGenerator
         {
             var converterName = elementMethodName;
             if (srcIsRefType)
-                expression = $"{srcAccessor} != null ? {srcAccessor}.Select(x => {converterName}(x)){suffix} : {nullFallback}";
+                expression = $"{srcAccessor} != null ? {srcAccessor}.Select({ElementVariable} => {converterName}({ElementVariable})){suffix} : {nullFallback}";
             else
-                expression = $"{srcAccessor}.Select(x => {converterName}(x)){suffix}";
+                expression = $"{srcAccessor}.Select({ElementVariable} => {converterName}({ElementVariable})){suffix}";
 
             info = new CollectionMappingInfo(
                 elementForgeMethod: converterName,
@@ -4552,7 +4659,8 @@ public sealed class ForgeGenerator : IIncrementalGenerator
         {
             if (value.Strategy == ElementStrategy.Nested && diagnostics != null)
                 ReportShadowedNestedForge(value.Method!, forgeClass, srcVal!, destVal!, srcMemberName, diagnostics);
-            expr = $"{srcAccessor}.ToDictionary(__kvp => __kvp.Key, __kvp => {value.CallName}(__kvp.Value))";
+            var entry = EntryVariable;
+            expr = $"{srcAccessor}.ToDictionary({entry} => {entry}.Key, {entry} => {value.CallName}({entry}.Value))";
         }
         expression = srcIsRefType ? $"{srcAccessor} != null ? {expr} : null" : expr;
         return true;
@@ -5607,7 +5715,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
 
         var srcType = method.Parameters[0].Type;
         var destType = method.ReturnType;
-        var srcParamName = method.Parameters[0].Name;
+        var srcParamName = ForgeMatching.EscapeIdentifier(method.Parameters[0].Name);
         bool isUpdate = method.ReturnsVoid && method.Parameters.Length >= 2;
 
         // For update methods, dest type is the second parameter
@@ -5663,10 +5771,13 @@ public sealed class ForgeGenerator : IIncrementalGenerator
                 compatibleProfiles.Add(profileFqn);
                 ct.ThrowIfCancellationRequested();
 
-                // Extract profile method (cached across consuming methods)
+                // Extract profile method (cached across consuming methods). A generic profile method is constructed
+                // with the consuming method's types; two consuming methods' type parameters can share a name but not
+                // their constraints (which change the code, e.g. null checks), so a constructed one isn't cached.
                 var cacheKey = profileMethod.ToDisplayString();
+                var cache = profileMethod.IsGenericMethod ? null : profileMethodCache;
                 ForgeMethodModel? profileMethodModel;
-                if (profileMethodCache != null && profileMethodCache.TryGetValue(cacheKey, out var cached))
+                if (cache != null && cache.TryGetValue(cacheKey, out var cached))
                 {
                     profileMethodModel = cached;
                 }
@@ -5675,8 +5786,8 @@ public sealed class ForgeGenerator : IIncrementalGenerator
                     var includedForgeClasses = ExtractIncludedForgeClassesForProfile(profileSymbol, compilation);
                     var (extracted, profileDiags) = ExtractForgeMethod(profileMethod, profileSymbol, compilation, ct, includedForgeClasses);
                     profileMethodModel = profileDiags.Any(d => d.Severity == DiagnosticSeverity.Error) ? null : extracted;
-                    if (profileMethodCache != null)
-                        profileMethodCache[cacheKey] = profileMethodModel;
+                    if (cache != null)
+                        cache[cacheKey] = profileMethodModel;
                 }
 
                 if (profileMethodModel == null)
@@ -5787,9 +5898,10 @@ public sealed class ForgeGenerator : IIncrementalGenerator
                     if (destType is INamedTypeSymbol destNamed)
                         adjustedInitOnly = IsInitOnlyMember(destNamed, assignment.DestMemberName.ToLowerInvariant());
 
-                    // Substitute source parameter name if different
-                    var adjustedExpr = assignment.SourceExpression;
-                    var profileParamName = profileMethod.Parameters[0].Name;
+                    // The profile's temporaries become the consuming method's (they differ when a parameter of one
+                    // of the methods is named like the other's), then the source parameter name is substituted
+                    var adjustedExpr = RenameTemporaries(assignment.SourceExpression, profileMethod, method);
+                    var profileParamName = ForgeMatching.EscapeIdentifier(profileMethod.Parameters[0].Name);
                     if (profileParamName != srcParamName)
                     {
                         adjustedExpr = SubstituteParam(adjustedExpr, profileParamName, srcParamName);
@@ -5838,26 +5950,27 @@ public sealed class ForgeGenerator : IIncrementalGenerator
                         sourceExpression: adjustedExpr,
                         ignoreIfNull: assignment.IgnoreIfNull,
                         nullCheckExpression: assignment.NullCheckExpression != null
-                            ? SubstituteParam(assignment.NullCheckExpression, profileMethod.Parameters[0].Name, srcParamName)
+                            ? SubstituteParam(assignment.NullCheckExpression, profileParamName, srcParamName)
                             : null,
                         isInitOnly: adjustedInitOnly,
                         expressionAssignment: assignment.ExpressionAssignment != null
-                            ? RenameMapperCalls(SubstituteParam(assignment.ExpressionAssignment, profileMethod.Parameters[0].Name, srcParamName), mapperRenames)
+                            ? RenameMapperCalls(SubstituteParam(RenameTemporaries(assignment.ExpressionAssignment, profileMethod, method), profileParamName, srcParamName), mapperRenames)
                             : null,
                         nestedForgeMethodName: adjustedNestedMethodName,
                         nestedForgeSourceAccessor: assignment.NestedForgeSourceAccessor != null
-                            ? SubstituteParam(assignment.NestedForgeSourceAccessor, profileMethod.Parameters[0].Name, srcParamName)
+                            ? SubstituteParam(assignment.NestedForgeSourceAccessor, profileParamName, srcParamName)
                             : null,
                         nestedForgeSourceIsRefType: assignment.NestedForgeSourceIsRefType,
                         collectionElementForgeMethod: adjustedCollectionElementMethod,
                         collectionSourceAccessor: assignment.CollectionSourceAccessor != null
-                            ? SubstituteParam(assignment.CollectionSourceAccessor, profileMethod.Parameters[0].Name, srcParamName)
+                            ? SubstituteParam(assignment.CollectionSourceAccessor, profileParamName, srcParamName)
                             : null,
                         collectionMaterializer: assignment.CollectionMaterializer,
                         collectionSourceIsRefType: assignment.CollectionSourceIsRefType,
                         nestedForgeNullFallback: assignment.NestedForgeNullFallback,
                         ignoreIfDefault: assignment.IgnoreIfDefault,
                         conditionMethodName: adjustedConditionMethod,
+                        conditionArgumentType: assignment.ConditionArgumentType,
                         sourceMemberName: assignment.SourceMemberName,
                         sourceMemberType: assignment.SourceMemberType));
                 }

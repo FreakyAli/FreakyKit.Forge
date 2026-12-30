@@ -506,6 +506,11 @@ public sealed class ForgeAnalyzer : DiagnosticAnalyzer
             }
         }
 
+        // A create method between two collections or dictionaries is a projection: the generator maps elements /
+        // values, never the collection types' own members (Count, Capacity, ...), so there's nothing member-wise to report
+        if (!isUpdate && IsCollectionType(sourceType) && IsCollectionType(destType))
+            return;
+
         // Collect source members
         var forgeAssembly = forgeClass.ContainingAssembly;
         // Generic forge methods: Func<TIn, TOut> mapper parameters map what only they can map
@@ -571,8 +576,9 @@ public sealed class ForgeAnalyzer : DiagnosticAnalyzer
         // Members a [ForgeIncludes] profile assigns, and the source members those assignments read
         var profile = ForgeMatching.CollectProfileAssignments(
             ForgeMatching.GetForgeIncludesClasses(forgeClass), sourceType, destType, constructorBoundKeys, options.IsUpdate, context.Compilation, mappers);
-        foreach (var key in profile.ReadSourceKeys)
-            matchedSourceKeys.Add(key);
+        // Destination members this method assigns itself: their own assignment wins over a profile's (FKF537), so
+        // the source member the profile assignment would read is read only if something else reads it
+        var locallyAssignedNames = new HashSet<string>(System.StringComparer.OrdinalIgnoreCase);
 
         // FKF104: validate [ForgeMap] targets exist on counterpart type
         ValidateForgeMapTargets(context, forgeMethod, sourceType, destMembers, isSourceSide: true);
@@ -587,6 +593,9 @@ public sealed class ForgeAnalyzer : DiagnosticAnalyzer
 
             if (decision.ReadSourceKey != null)
                 matchedSourceKeys.Add(decision.ReadSourceKey);
+            if (decision.Kind == MemberDecisionKind.Flattened ||
+                (decision.Kind == MemberDecisionKind.Matched && decision.Pair!.Maps))
+                locallyAssignedNames.Add(destMember.Name);
 
             switch (decision.Kind)
             {
@@ -633,6 +642,13 @@ public sealed class ForgeAnalyzer : DiagnosticAnalyzer
                     ReportPairDiagnostics(context, loc, destType, key, decision.Source!, destMember, decision.Pair!);
                     break;
             }
+        }
+
+        // Source members read by the profile assignments the generator keeps
+        foreach (var kvp in profile.ReadSourceKeyByDestName)
+        {
+            if (!locallyAssignedNames.Contains(kvp.Key))
+                matchedSourceKeys.Add(kvp.Value);
         }
 
         // Members only a profile maps still count towards FKF042

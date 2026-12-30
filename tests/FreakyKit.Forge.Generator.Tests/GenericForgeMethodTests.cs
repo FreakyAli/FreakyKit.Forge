@@ -68,7 +68,7 @@ public sealed class GenericForgeMethodTests : GeneratorTestBase
         AssertNoErrors(result);
         var generated = AssertSingleGeneratedFile(result);
         Assert.Contains("public static ApiResponse<TOut> ToResponse<TIn, TOut>(this ApiResponse<TIn> source, global::System.Func<TIn, TOut> map)", generated);
-        Assert.Contains("return Forges.ToResponse(source, map);", generated);
+        Assert.Contains("return Forges.ToResponse<TIn, TOut>(source, map);", generated);
     }
 
     [Fact]
@@ -256,7 +256,7 @@ public sealed class GenericForgeMethodTests : GeneratorTestBase
         Assert.Contains("dest.Data = source.Data != null ? map(source.Data) : default!;", generated);
         Assert.Contains("dest.Items = source.Items != null ? source.Items.Select(x => map(x)).ToList() : null;", generated);
         Assert.Contains("public static void Apply<TIn, TOut>(this ApiResponse<TIn> source, ApiResponse<TOut> dest, global::System.Func<TIn, TOut> map) where TOut : class", generated);
-        Assert.Contains("Forges.Apply(source, dest, map);", generated);
+        Assert.Contains("Forges.Apply<TIn, TOut>(source, dest, map);", generated);
         Assert.Contains(result.Diagnostics, d => d.Id == "FKF040");
     }
 

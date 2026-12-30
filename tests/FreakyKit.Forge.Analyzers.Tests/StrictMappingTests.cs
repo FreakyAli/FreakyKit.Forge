@@ -222,4 +222,44 @@ public sealed class StrictMappingTests : AnalyzerTestBase
         AssertDiagnosticSeverity(source, "FKF107", DiagnosticSeverity.Info);
         AssertNotContainsDiagnostic(source, "FKF114");
     }
+
+    [Fact]
+    public void FKF114_NotReported_WhenConstructorSetsForgeMapRenamedMember()
+    {
+        // Title's key is "name" ([ForgeMap]); the constructor parameter sets it by its declared name
+        var source = ReadOnlySource(
+            "public class Dest { public Dest([ForgeMap(\"Name\")] string title) { Title = title; } [ForgeMap(\"Name\")] public string Title { get; } public int Age { get; set; } }",
+            "public static partial Dest ToDest(Source source);");
+        AssertNotContainsDiagnostic(source, "FKF114");
+        AssertNotContainsDiagnostic(source, "FKF107");
+        AssertNotContainsDiagnostic(source, "FKF111");
+        AssertToolchainNotContainsDiagnostic(source, "FKF200");
+    }
+
+    [Theory]
+    [InlineData("List<Dest> ToDests(List<Source> source)")]
+    [InlineData("Dest[] ToDests(Source[] source)")]
+    [InlineData("Dictionary<string, Dest> ToDests(Dictionary<string, Source> source)")]
+    public void StrictProjection_CollectionTypesOwnMembers_NotReported(string signature)
+    {
+        // A projection maps elements / values; List<T>.Count, Dictionary<K,V>.Count and the like are never mapped
+        var source = $$"""
+            using System.Collections.Generic;
+            using FreakyKit.Forge;
+            namespace TestNs
+            {
+                public class Source { public string Name { get; set; } = ""; }
+                public class Dest { public string Name { get; set; } = ""; }
+                [Forge]
+                public static partial class MyForges
+                {
+                    public static partial Dest ToDest(Source source);
+                    [ForgeMethod(StrictMapping = true)]
+                    public static partial {{signature}};
+                }
+            }
+            """;
+        foreach (var id in new[] { "FKF107", "FKF110", "FKF111", "FKF114", "FKF100", "FKF101" })
+            AssertToolchainNotContainsDiagnostic(source, id);
+    }
 }

@@ -617,7 +617,11 @@ Result<PersonDto> result = Wrappers.ToResult(personResult, PersonForges.ToDto); 
 Update an existing wrapper in place with a generic update method (source, destination, then the mappers):
 
 ```csharp
-public static partial void Apply<TIn, TOut>(ApiResponse<TIn> source, ApiResponse<TOut> dest, Func<TIn, TOut> map);
+[Forge]
+public static partial class Wrappers
+{
+    public static partial void Apply<TIn, TOut>(ApiResponse<TIn> source, ApiResponse<TOut> dest, Func<TIn, TOut> map);
+}
 
 personResponse.Apply(existingDtoResponse, PersonForges.ToDto);
 ```

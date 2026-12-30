@@ -95,10 +95,12 @@ var names = response.ToResponse(p => p.Name);                      // ApiRespons
 
 Members are matched as usual. Wherever a source value's type is a mapper's input type and the destination value's type is its output type, the generator calls the mapper:
 
-- whole members — a `null` value isn't passed to the mapper; the member gets `default` (or a new instance with `NullFallback = DefaultConstruct`), as with nested forge methods
+- whole members — a `null` value (a reference, an unconstrained type parameter, or a `Nullable<T>` such as `TIn?` with `where TIn : struct`) isn't passed to the mapper; the member gets `default` (or a new instance with `NullFallback = DefaultConstruct`), as with nested forge methods
 - collection elements (`List<TIn>` → `List<TOut>`, arrays, the other supported collections)
 - dictionary values (`Dictionary<string, TIn>` → `Dictionary<string, TOut>`)
 - constructor parameters (`record Result<T>(bool Ok, T Value)`)
+
+A mapper is only called when the source and destination types differ: a same-type value is copied first, and `T` ↔ `T?` is a nullable conversion. In `Box<T> Copy<T>(Box<T> source, Func<T, T> map)`, `Value` is copied without calling `map`, and `map` gets FKF546. Don't use a mapper to transform values of one type into the same type; use a hook or a separate method.
 
 Members whose types don't involve a mapper map with the usual chain: same type, converters, nested forge methods, and so on. A method can take several mappers (`Either<TL2, TR2> Map<TL1, TR1, TL2, TR2>(Either<TL1, TR1> source, Func<TL1, TL2> mapLeft, Func<TR1, TR2> mapRight)`). With no mappers, a generic method copies a wrapper and keeps its type argument (`Box<T> Copy<T>(Box<T> source)`).
 
@@ -108,14 +110,16 @@ Update methods can be generic: the source, the destination, then the mappers (`v
 
 A generic method in a `[ForgeIncludes]` profile is inherited by consuming methods whose types it fits: its type arguments are inferred from the consuming source and destination types, and its mapper calls become calls to the consuming method's mapper with the same types (FKF547 when there is none). See [Generic profile methods](attributes.md#generic-profile-methods).
 
-The generated implementation and the extension forwarder repeat the declaration's type parameter constraints. A generic before/after hook is called if its parameter types match the forge method's (`static partial void OnAfterToResponse<TIn, TOut>(ApiResponse<TIn> source, ApiResponse<TOut> result)`).
+The generated implementation and the extension forwarder repeat the declaration's type parameter constraints, and the forwarder passes its type arguments explicitly (`Forges.Relabel<TIn, TOut>(source)`), so a type parameter only the return type mentions still works. A generic before/after hook is called if its parameter types match the forge method's once its type arguments are inferred, so its type parameters may have other names or order (`static partial void OnAfterToResponse<A, B>(ApiResponse<A> source, ApiResponse<B> result)`).
+
+Parameter and type parameter names that are C# keywords are written escaped (`@event`, `@class`, `<@in>`). Temporaries the generated code declares (the `x` of `Select(x => ...)`, the `__kvp` of a dictionary loop) take another name when a parameter already has it (`Select(__x1 => x(__x1))` for a mapper named `x`).
 
 Rules and diagnostics:
 - Every parameter after the source (after the destination, for an update method) must be a `Func<TIn, TOut>`, and there can be at most one mapper per type pair. Otherwise the method isn't a forge method (FKF021 when it has `[ForgeMethod]`).
 - A source value whose type has no mapper to the destination type is a type mismatch (FKF200), like any other member.
 - `GenerateExpression`, `[ForgePolymorphic]` and dictionary ↔ object conversion aren't supported for generic methods: **FKF545** (Error).
 - A mapper nothing calls gets **FKF546** (Warning).
-- Generic methods aren't used as nested forge methods by non-generic methods.
+- Generic methods aren't used as nested forge methods: a call couldn't always supply their type arguments.
 
 ### Expression Projection (additive)
 

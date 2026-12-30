@@ -305,7 +305,7 @@ public static partial class OrderForges
 }
 ```
 
-The profile doesn't apply (FKF536 when nothing else does) when a type parameter can't be inferred, is inferred as two different types, or breaks its constraints.
+The profile doesn't apply (FKF536 when nothing else does) when a type parameter can't be inferred, is inferred as two different types, or breaks its constraints. Constraints are checked with the inferred types in place, including ones that mention other type parameters (`where T : IComparable<T>`, `where TOut : TIn`). A consuming method's own type parameter meets a constraint through its own constraints (`A` with `where A : IAuditedEntity` meets `where T : IEntity` when `IAuditedEntity : IEntity`).
 
 An inherited assignment that calls one of the profile's `Func<TIn, TOut>` mappers calls the consuming method's mapper with the same types instead, so a generic consuming method passes its own mapper through (`SearchPageDto<B> ToSearch<A, B>(SearchPage<A> page, Func<A, B> convert)` inheriting from `PageDto<TOut> ToPage<TIn, TOut>(Page<TIn> source, Func<TIn, TOut> map)` calls `convert`). When the consuming method has no mapper with those types, that member isn't inherited (**FKF547**).
 
@@ -857,6 +857,8 @@ Useful for conditional PATCH updates or complex validation logic. The method mus
 - Accessible (public or internal)
 - Accept exactly one parameter: the source type, or a base class or interface of it (one condition can serve several derived source types)
 - Return `bool`
+
+When the class has several methods with that name, the first one that fits these rules is used, and the generated call casts the source to its parameter type (`Keep((global::Shop.EntityBase)source)`) so C# can't pick another overload (a more specific one that returns something else, or two interface overloads that would be ambiguous).
 
 Resolution first looks on the current forge class, then falls back to classes listed in `[ForgeUses]`, in declaration order (the same lookup used for nested forge and converter methods), then to `[ForgeIncludes]` profile classes. If the name matches a method in more than one included class, the first one wins and **FKF513** (warning) reports which class was used and which was shadowed, so the choice is never silent.
 

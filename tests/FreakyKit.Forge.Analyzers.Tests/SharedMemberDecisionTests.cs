@@ -1,3 +1,4 @@
+using System.Linq;
 using Xunit;
 
 namespace FreakyKit.Forge.Analyzers.Tests;
@@ -132,7 +133,44 @@ public sealed class SharedMemberDecisionTests : AnalyzerTestBase
                 public static partial class F { public static partial OrderDto To(Order source); }
             }
             """;
-        AssertToolchainContainsDiagnostic(source, "FKF100");
+        // On the consuming method F.To (the profile method ToBase reports its own FKF100 for CustomerName too)
+        var onConsumer = GetToolchainDiagnostics(source).Where(d =>
+            d.Id == "FKF100" &&
+            d.Location.SourceTree!.GetText().ToString(d.Location.SourceSpan) == "To" &&
+            d.GetMessage().Contains("CustomerName")).ToList();
+        Assert.Single(onConsumer);
+    }
+
+    [Fact]
+    public void ProfileAssignmentShadowedByLocal_SourceMemberItReadIsUnused_FKF111()
+    {
+        // The profile flattens Customer.Name into CustomerName, but the consuming method maps CustomerName from its
+        // own CustomerName member, so the profile assignment isn't kept (FKF537) and nothing reads Customer
+        const string source = """
+            using FreakyKit.Forge;
+            namespace TestNs
+            {
+                public class Customer { public string Name { get; set; } = ""; }
+                public class OrderBase { public Customer Customer { get; set; } = new(); }
+                public class Order : OrderBase { public string CustomerName { get; set; } = ""; }
+                public class OrderDtoBase { public string CustomerName { get; set; } = ""; }
+                public class OrderDto : OrderDtoBase { }
+                [Forge] public static partial class BaseForges
+                {
+                    [ForgeMethod(AllowFlattening = true)]
+                    public static partial OrderDtoBase ToBase(OrderBase source);
+                }
+                [Forge, ForgeIncludes(typeof(BaseForges))]
+                public static partial class F
+                {
+                    [ForgeMethod(StrictMapping = true)]
+                    public static partial OrderDto To(Order source);
+                }
+            }
+            """;
+        var unused = GetToolchainDiagnostics(source).Where(d => d.Id == "FKF111").ToList();
+        Assert.Single(unused);
+        Assert.Contains("'Order.Customer'", unused[0].GetMessage());
     }
 
     [Fact]

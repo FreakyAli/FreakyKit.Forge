@@ -127,6 +127,75 @@ public sealed class ConditionalMappingTests : GeneratorTestBase
     }
 
     [Fact]
+    public void Condition_OverloadedMethod_CallBindsToTheValidatedOverload()
+    {
+        // IsPositive(SourceBase) is the valid condition; a plain IsPositive(source) call would bind to the more
+        // specific IsPositive(Source), which returns int, and fail to compile. The call casts to the validated
+        // overload's parameter type instead.
+        const string source = """
+            using FreakyKit.Forge;
+            namespace TestNs
+            {
+                public class SourceBase { public int Value { get; set; } }
+                public class Source : SourceBase { }
+                public class Dest
+                {
+                    [ForgeMap("Value", Condition = "IsPositive")]
+                    public int Value { get; set; }
+                }
+
+                [Forge]
+                public static partial class MyForges
+                {
+                    public static partial Dest ToDto(Source source);
+
+                    internal static bool IsPositive(SourceBase source) => source.Value > 0;
+                    internal static int IsPositive(Source source) => source.Value;
+                }
+            }
+            """;
+
+        var result = RunGenerator(source);
+        AssertNoErrors(result);
+        var generated = AssertSingleGeneratedFile(result);
+        Assert.Contains("if (IsPositive((global::TestNs.SourceBase)source))", generated);
+    }
+
+    [Fact]
+    public void Condition_AmbiguousInterfaceOverloads_CallBindsToTheValidatedOverload()
+    {
+        // Source implements both interfaces: IsPositive(source) would be ambiguous (CS0121)
+        const string source = """
+            using FreakyKit.Forge;
+            namespace TestNs
+            {
+                public interface IA { int Value { get; } }
+                public interface IB { int Value { get; } }
+                public class Source : IA, IB { public int Value { get; set; } }
+                public class Dest
+                {
+                    [ForgeMap("Value", Condition = "IsPositive")]
+                    public int Value { get; set; }
+                }
+
+                [Forge]
+                public static partial class MyForges
+                {
+                    public static partial Dest ToDto(Source source);
+
+                    internal static bool IsPositive(IA source) => source.Value > 0;
+                    internal static bool IsPositive(IB source) => source.Value > 0;
+                }
+            }
+            """;
+
+        var result = RunGenerator(source);
+        AssertNoErrors(result);
+        var generated = AssertSingleGeneratedFile(result);
+        Assert.Contains("if (IsPositive((global::TestNs.IA)source))", generated);
+    }
+
+    [Fact]
     public void Condition_InterfaceParameter_Generates()
     {
         const string source = """

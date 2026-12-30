@@ -7,6 +7,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
 
 namespace FreakyKit.Forge.Shared;
 
@@ -22,6 +23,10 @@ internal static class ForgeMatching
     /// <c>int?</c> (Nullable&lt;T&gt;) is a different type and is kept.
     /// </summary>
     public static string TypeIdentity(ITypeSymbol type) => type.ToDisplayString(TypeIdentityFormat);
+
+    /// <summary>An identifier as C# source writes it: a reserved keyword gets an <c>@</c> (<c>@event</c>, <c>@class</c>).</summary>
+    public static string EscapeIdentifier(string name)
+        => SyntaxFacts.IsReservedKeyword(SyntaxFacts.GetKeywordKind(name)) ? "@" + name : name;
 
     /// <summary>The type's members followed by those of its base types (excluding <c>object</c>).</summary>
     public static IEnumerable<ISymbol> MembersIncludingInherited(INamedTypeSymbol type)
@@ -584,7 +589,8 @@ internal static class ForgeMatching
         var forgeAssembly = forgeClass.ContainingAssembly;
         sourceMembers.TryGetValue(key, out var source);
 
-        if (constructorBoundKeys.Contains(key))
+        // A constructor parameter sets the member with its name, even when [ForgeMap] gives the member another key
+        if (constructorBoundKeys.Contains(key) || constructorBoundKeys.Contains(destination.Name.ToLowerInvariant()))
             return new MemberDecision(MemberDecisionKind.ConstructorBound, destination, source);
         if (IsReadOnlyMember(destType, key, forgeAssembly))
             return new MemberDecision(MemberDecisionKind.ReadOnly, destination, source);
@@ -675,15 +681,44 @@ internal static class ForgeMatching
             !InferTypeArguments(profileDest, destType, profileMethod, inferred, exact: false))
             return null;
 
-        var arguments = new ITypeSymbol[profileMethod.TypeParameters.Length];
+        return ConstructIfSatisfied(profileMethod, inferred);
+    }
+
+    /// <summary>
+    /// A generic method constructed so its parameters are exactly <paramref name="parameterTypes"/> (type arguments
+    /// inferred by matching each parameter type against the given one), or null when they don't fit, a type
+    /// parameter isn't inferred, or a constraint is broken. Used for generic before/after hooks of generic forge
+    /// methods, whose type parameters may be named differently.
+    /// </summary>
+    public static IMethodSymbol? TryConstructForParameters(IMethodSymbol method, IReadOnlyList<ITypeSymbol> parameterTypes)
+    {
+        if (!method.IsGenericMethod || method.Parameters.Length != parameterTypes.Count)
+            return null;
+        var inferred = new Dictionary<ITypeParameterSymbol, ITypeSymbol>(SymbolEqualityComparer.Default);
+        for (int i = 0; i < parameterTypes.Count; i++)
+        {
+            if (!InferTypeArguments(method.Parameters[i].Type, parameterTypes[i], method, inferred, exact: true))
+                return null;
+        }
+        return ConstructIfSatisfied(method, inferred);
+    }
+
+    private static IMethodSymbol? ConstructIfSatisfied(IMethodSymbol method, Dictionary<ITypeParameterSymbol, ITypeSymbol> inferred)
+    {
+        // Every type argument first: a constraint can mention other type parameters (where TOut : TIn)
+        var arguments = new ITypeSymbol[method.TypeParameters.Length];
         for (int i = 0; i < arguments.Length; i++)
         {
-            var typeParameter = profileMethod.TypeParameters[i];
-            if (!inferred.TryGetValue(typeParameter, out var argument) || !SatisfiesConstraints(typeParameter, argument))
+            if (!inferred.TryGetValue(method.TypeParameters[i], out var argument))
                 return null;
             arguments[i] = argument;
         }
-        return profileMethod.Construct(arguments);
+        for (int i = 0; i < arguments.Length; i++)
+        {
+            if (!SatisfiesConstraints(method.TypeParameters[i], arguments[i], method, inferred))
+                return null;
+        }
+        return method.Construct(arguments);
     }
 
     private static bool InferTypeArguments(
@@ -750,7 +785,9 @@ internal static class ForgeMatching
         }
     }
 
-    private static bool SatisfiesConstraints(ITypeParameterSymbol typeParameter, ITypeSymbol argument)
+    private static bool SatisfiesConstraints(
+        ITypeParameterSymbol typeParameter, ITypeSymbol argument, IMethodSymbol method,
+        Dictionary<ITypeParameterSymbol, ITypeSymbol> inferred)
     {
         bool isNullableValueType = argument.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T;
         if (typeParameter.HasReferenceTypeConstraint && !argument.IsReferenceType) return false;
@@ -766,16 +803,64 @@ internal static class ForgeMatching
                      !named.InstanceConstructors.Any(c => c.Parameters.Length == 0 && c.DeclaredAccessibility == Accessibility.Public))
                 return false;
         }
-        // Constraint types are checked only when they don't mention other type parameters (the common case)
+        // Each constraint type, with the inferred type arguments in place of the method's type parameters
+        // (where T : IComparable<T>, where TOut : TIn), must be the argument itself, one of its base types or
+        // interfaces, or, for a type parameter argument, reachable through its own constraint types
+        var targets = ConversionTargets(argument).ToList();
         foreach (var constraint in typeParameter.ConstraintTypes)
         {
-            if (constraint is ITypeParameterSymbol || (constraint is INamedTypeSymbol n && n.TypeArguments.Any(a => a is ITypeParameterSymbol)))
-                continue;
-            if (TypeIdentity(constraint) == TypeIdentity(argument)) continue;
-            if (!SelfBaseTypesAndInterfaces(argument).Any(t => TypeIdentity(t) == TypeIdentity(constraint)))
+            if (!targets.Any(t => MatchesConstraint(constraint, t, method, inferred)))
                 return false;
         }
         return true;
+    }
+
+    /// <summary>The type, its base types and interfaces, and for a type parameter the same for each of its constraint types.</summary>
+    private static IEnumerable<ITypeSymbol> ConversionTargets(ITypeSymbol type)
+    {
+        foreach (var t in SelfBaseTypesAndInterfaces(type))
+            yield return t;
+        if (type is ITypeParameterSymbol typeParameter)
+        {
+            // C# rejects circular constraints, so this terminates
+            foreach (var constraint in typeParameter.ConstraintTypes)
+            {
+                foreach (var t in ConversionTargets(constraint))
+                    yield return t;
+            }
+        }
+    }
+
+    /// <summary>
+    /// <paramref name="actual"/> is <paramref name="constraint"/> once the method's type parameters in it are replaced by
+    /// their inferred arguments (types compared by <see cref="TypeIdentity"/>).
+    /// </summary>
+    private static bool MatchesConstraint(
+        ITypeSymbol constraint, ITypeSymbol actual, IMethodSymbol method,
+        Dictionary<ITypeParameterSymbol, ITypeSymbol> inferred)
+    {
+        if (constraint is ITypeParameterSymbol typeParameter &&
+            SymbolEqualityComparer.Default.Equals(typeParameter.DeclaringMethod?.OriginalDefinition, method.OriginalDefinition))
+            return inferred.TryGetValue(typeParameter, out var argument) && TypeIdentity(argument) == TypeIdentity(actual);
+
+        if (!ContainsMethodTypeParameter(constraint, method))
+            return TypeIdentity(constraint) == TypeIdentity(actual);
+
+        if (constraint is IArrayTypeSymbol constraintArray)
+            return actual is IArrayTypeSymbol actualArray && actualArray.Rank == constraintArray.Rank &&
+                   MatchesConstraint(constraintArray.ElementType, actualArray.ElementType, method, inferred);
+
+        if (constraint is INamedTypeSymbol constraintNamed && actual is INamedTypeSymbol actualNamed &&
+            SymbolEqualityComparer.Default.Equals(constraintNamed.OriginalDefinition, actualNamed.OriginalDefinition))
+        {
+            for (int i = 0; i < constraintNamed.TypeArguments.Length; i++)
+            {
+                if (!MatchesConstraint(constraintNamed.TypeArguments[i], actualNamed.TypeArguments[i], method, inferred))
+                    return false;
+            }
+            return true;
+        }
+        return false;
     }
 
     /// <summary>
@@ -855,9 +940,10 @@ internal static class ForgeMatching
                 if (MappersUsedBy(decision).Any(m => FindConsumingMapper(m, consumingMappers ?? Array.Empty<TypeMapper>()) == null))
                     continue;                                                                      // FKF547
 
-                result.AssignedDestNames.Add(destMember.Name);
+                // An earlier profile's assignment of the same member wins (FKF542)
+                if (!result.AssignedDestNames.Add(destMember.Name)) continue;
                 if (decision.ReadSourceKey != null)
-                    result.ReadSourceKeys.Add(decision.ReadSourceKey);
+                    result.ReadSourceKeyByDestName[destMember.Name] = decision.ReadSourceKey;
             }
         }
         return result;
@@ -1051,8 +1137,10 @@ internal static class ForgeMatching
         var src = TypeIdentity(sourceType);
         var dest = TypeIdentity(destType);
 
+        // Generic methods aren't nested forge methods: the call couldn't supply their type arguments, and a
+        // type parameter only matches another method's type parameter of the same name by accident
         bool IsNestedForge(IMethodSymbol m) =>
-            m.IsStatic && m.Parameters.Length == 1 &&
+            m.IsStatic && m.Parameters.Length == 1 && !m.IsGenericMethod &&
             (m.IsPartialDefinition || m.PartialDefinitionPart != null) &&
             TypeIdentity(m.Parameters[0].Type) == src &&
             TypeIdentity(m.ReturnType) == dest;
@@ -1572,8 +1660,12 @@ internal sealed class ProfileAssignments
 {
     /// <summary>Destination member names (declared names, case-insensitive) a profile assigns.</summary>
     public HashSet<string> AssignedDestNames { get; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-    /// <summary>Lookup keys of the source members those assignments read.</summary>
-    public HashSet<string> ReadSourceKeys { get; } = new HashSet<string>();
+    /// <summary>
+    /// Lookup key of the source member each assignment reads, by destination member name (the first profile's
+    /// assignment, as the generator's merge keeps). A member the consuming method assigns itself keeps its own
+    /// assignment, so callers count a read only for members the profile assignment is kept for.
+    /// </summary>
+    public Dictionary<string, string> ReadSourceKeyByDestName { get; } = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 }
 
 /// <summary>Outcome of <see cref="ForgeMatching.DecideMember"/>.</summary>
@@ -1652,6 +1744,6 @@ internal sealed class TypeMapper
     public IParameterSymbol Parameter { get; }
     public ITypeSymbol From { get; }
     public ITypeSymbol To { get; }
-    /// <summary>The parameter name: how generated code calls it.</summary>
-    public string Name => Parameter.Name;
+    /// <summary>The parameter name as generated code writes it (keywords escaped: <c>@class</c>).</summary>
+    public string Name => ForgeMatching.EscapeIdentifier(Parameter.Name);
 }

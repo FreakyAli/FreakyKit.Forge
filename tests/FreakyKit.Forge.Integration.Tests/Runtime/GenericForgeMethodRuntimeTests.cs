@@ -238,4 +238,62 @@ public sealed class GenericForgeMethodRuntimeTests : RuntimeScenarioTestBase
             """);
         Assert.Equal("Eve|Ann|web|q|#1|#2,#3", result);
     }
+
+    [Fact]
+    public void EdgeCases_KeywordNames_ClashingTemporaries_UninferableForwarder_NullableInput_RenamedHook_ConditionOverload()
+    {
+        var result = RunScenario("""
+            using System;
+            using System.Collections.Generic;
+            using System.Linq;
+            using FreakyKit.Forge;
+            namespace S
+            {
+                public class Box<T> { public int Id { get; set; } public T Value { get; set; } = default!; public List<T> All { get; set; } = new(); }
+                public class Tag<T> { public int Id { get; set; } }
+                public class In<T> where T : struct { public T? Value { get; set; } }
+                public class Out<T> { public T Value { get; set; } = default!; }
+                public class SrcBase { public int Score { get; set; } }
+                public class Src : SrcBase { }
+                public class Dst { [ForgeMap("Score", Condition = "Keep")] public int Score { get; set; } = -1; }
+
+                [Forge]
+                public static partial class Mappers
+                {
+                    public static partial Box<@out> Map<@in, @out>(Box<@in> @event, Func<@in, @out> @class) where @in : class;
+                    public static partial Box<TOut> MapX<TIn, TOut>(Box<TIn> source, Func<TIn, TOut> x);
+                    public static partial Tag<TOut> Relabel<TIn, TOut>(Tag<TIn> source);
+                    public static partial Out<TOut> FromNullable<TIn, TOut>(In<TIn> source, Func<TIn?, TOut> map) where TIn : struct;
+                    public static partial Dst ToDst(Src source);
+
+                    static partial void OnAfterMapX<B, A>(Box<A> source, Box<B> result);
+                    static partial void OnAfterMapX<B, A>(Box<A> source, Box<B> result) => result.Id = 99;
+
+                    internal static bool Keep(SrcBase source) => source.Score > 0;
+                    internal static int Keep(Src source) => throw new InvalidOperationException("wrong overload");
+                }
+
+                public static class Scenario
+                {
+                    public static string Run()
+                    {
+                        var words = new Box<string> { Id = 1, Value = "a", All = { "b", "c" } };
+                        var upper = Mappers.Map(words, s => s.ToUpperInvariant());
+                        var lengths = words.MapX(s => s.Length);
+                        Tag<string> tag = new Tag<int> { Id = 5 }.Relabel<int, string>();
+                        var none = Mappers.FromNullable(new In<int>(), v => v ?? throw new InvalidOperationException("null passed"));
+                        var some = Mappers.FromNullable(new In<int> { Value = 4 }, v => v!.Value * 10);
+                        var kept = Mappers.ToDst(new Src { Score = 3 });
+                        var skipped = Mappers.ToDst(new Src { Score = 0 });
+
+                        return string.Join("|",
+                            upper.Id, upper.Value, string.Join(",", upper.All),
+                            lengths.Id, lengths.Value, string.Join(",", lengths.All),
+                            tag.Id, none.Value, some.Value, kept.Score, skipped.Score);
+                    }
+                }
+            }
+            """);
+        Assert.Equal("1|A|B,C|99|1|1,1|5|0|40|3|-1", result);
+    }
 }

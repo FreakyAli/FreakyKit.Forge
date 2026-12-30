@@ -602,6 +602,7 @@ To fix:
 - Add a public or internal setter (or an `init` accessor, for a create method)
 - Set the member through a constructor parameter
 - Exclude the destination member with `[ForgeIgnore]`
+- Exclude the source member with `[ForgeIgnore]`, when nothing else reads it (the destination member then has no match)
 
 ```csharp
 public class PersonDto { public string Name { get; private set; } = ""; }
@@ -1780,20 +1781,23 @@ public static partial Settings FromDict(Dictionary<string, object> dict);
 **FKF547** applies to [generic profile methods](attributes.md#generic-profile-methods). An inherited assignment that calls one of the profile's `Func<TIn, TOut>` mappers calls the consuming method's mapper with the same types instead. When the consuming method has none (a non-generic consuming method has no mappers at all), that member isn't inherited and the consuming method maps it, or reports it, on its own:
 
 ```csharp
-public class Base<T> { public T Value { get; set; } = default!; }
-public class BaseDto<T> { public T Value { get; set; } = default!; }
-public class Derived : Base<int> { }
-public class DerivedDto : BaseDto<string> { }
+// Fields, which only the profile method maps (ShouldIncludeFields); a property the consuming method also sees
+// would be its own type mismatch (FKF200) instead
+public class Base<T> { public T Value = default!; public int Version; }
+public class BaseDto<T> { public T Value = default!; public int Version; }
+public class Derived : Base<int> { public string Name { get; set; } = ""; }
+public class DerivedDto : BaseDto<string> { public string Name { get; set; } = ""; }
 
 [Forge] public static partial class Profiles
 {
+    [ForgeMethod(ShouldIncludeFields = true)]
     public static partial BaseDto<TOut> ToBase<TIn, TOut>(Base<TIn> source, Func<TIn, TOut> map);
 }
 
 [Forge, ForgeIncludes(typeof(Profiles))]
 public static partial class Forges
 {
-    public static partial DerivedDto ToDto(Derived source);   // FKF547 — Value needs a Func<int, string>
+    public static partial DerivedDto ToDto(Derived source);   // FKF547 — Value needs a Func<int, string>; Version is inherited
 }
 ```
 

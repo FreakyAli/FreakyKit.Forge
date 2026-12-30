@@ -811,6 +811,48 @@ public sealed class SnapshotTests : GeneratorTestBase
         AssertSnapshot(generated);
     }
 
+    [Fact]
+    public void GenericEdgeCases()
+    {
+        // Keyword identifiers (escaped), a mapper named like the element temporary, a forwarder whose type argument
+        // only the return type mentions, a nullable value-type mapper input, a generic hook with other type parameter
+        // names, and a condition whose overloads need the argument cast.
+        const string source = """
+            using System;
+            using System.Collections.Generic;
+            using FreakyKit.Forge;
+            namespace TestNs
+            {
+                public class Box<T> { public int Id { get; set; } public T Value { get; set; } = default!; public List<T> All { get; set; } = new(); }
+                public class Tag<T> { public int Id { get; set; } }
+                public class In<T> where T : struct { public T? Value { get; set; } }
+                public class Out<T> { public T Value { get; set; } = default!; }
+                public class SrcBase { public int Score { get; set; } }
+                public class Src : SrcBase { }
+                public class Dst { [ForgeMap("Score", Condition = "Keep")] public int Score { get; set; } }
+
+                [Forge]
+                public static partial class Mappers
+                {
+                    public static partial Box<@out> Map<@in, @out>(Box<@in> @event, Func<@in, @out> @class) where @in : class;
+                    public static partial Box<TOut> MapX<TIn, TOut>(Box<TIn> source, Func<TIn, TOut> x);
+                    public static partial Tag<TOut> Relabel<TIn, TOut>(Tag<TIn> source);
+                    public static partial Out<TOut> FromNullable<TIn, TOut>(In<TIn> source, Func<TIn?, TOut> map) where TIn : struct;
+                    public static partial Dst ToDst(Src source);
+
+                    static partial void OnAfterMapX<B, A>(Box<A> source, Box<B> result);
+
+                    internal static bool Keep(SrcBase source) => source.Score > 0;
+                    internal static int Keep(Src source) => source.Score;
+                }
+            }
+            """;
+
+        var result = RunGenerator(source);
+        AssertNoErrors(result);
+        AssertSnapshot(AssertSingleGeneratedFile(result));
+    }
+
     private static int CountOccurrences(string text, string substring)
     {
         int count = 0;
