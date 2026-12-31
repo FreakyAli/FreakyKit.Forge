@@ -647,7 +647,7 @@ internal static class ForgeMatching
                 var method = m;
                 if (m.TypeParameters.Length != 0)
                 {
-                    var constructed = TryConstructProfileMethod(m, sourceType, destType, isUpdate);
+                    var constructed = TryConstructProfileMethod(m, sourceType, destType, isUpdate, compilation);
                     if (constructed == null) continue;
                     method = constructed;
                 }
@@ -671,9 +671,11 @@ internal static class ForgeMatching
     /// <paramref name="destType"/>, or null when it doesn't apply. Each type parameter is inferred by matching the
     /// profile's source and destination types against the consuming ones, or a base type or interface of them with
     /// the same generic definition (<c>Envelope&lt;T&gt;</c> against <c>Envelope&lt;int&gt;</c> or a class deriving from it).
-    /// Null when a type parameter isn't inferred, is inferred two different ways, or breaks its constraints.
+    /// Null when a type parameter isn't inferred, is inferred two different ways, or breaks its constraints
+    /// (checked with <paramref name="compilation"/>'s conversions when given, see <see cref="SatisfiesConstraints"/>).
     /// </summary>
-    public static IMethodSymbol? TryConstructProfileMethod(IMethodSymbol profileMethod, ITypeSymbol sourceType, ITypeSymbol destType, bool isUpdate)
+    public static IMethodSymbol? TryConstructProfileMethod(
+        IMethodSymbol profileMethod, ITypeSymbol sourceType, ITypeSymbol destType, bool isUpdate, Compilation? compilation = null)
     {
         var inferred = new Dictionary<ITypeParameterSymbol, ITypeSymbol>(SymbolEqualityComparer.Default);
         var profileDest = isUpdate ? profileMethod.Parameters[1].Type : profileMethod.ReturnType;
@@ -681,7 +683,7 @@ internal static class ForgeMatching
             !InferTypeArguments(profileDest, destType, profileMethod, inferred, exact: false))
             return null;
 
-        return ConstructIfSatisfied(profileMethod, inferred);
+        return ConstructIfSatisfied(profileMethod, inferred, compilation);
     }
 
     /// <summary>
@@ -703,7 +705,8 @@ internal static class ForgeMatching
         return ConstructIfSatisfied(method, inferred);
     }
 
-    private static IMethodSymbol? ConstructIfSatisfied(IMethodSymbol method, Dictionary<ITypeParameterSymbol, ITypeSymbol> inferred)
+    private static IMethodSymbol? ConstructIfSatisfied(
+        IMethodSymbol method, Dictionary<ITypeParameterSymbol, ITypeSymbol> inferred, Compilation? compilation = null)
     {
         // Every type argument first: a constraint can mention other type parameters (where TOut : TIn)
         var arguments = new ITypeSymbol[method.TypeParameters.Length];
@@ -715,7 +718,7 @@ internal static class ForgeMatching
         }
         for (int i = 0; i < arguments.Length; i++)
         {
-            if (!SatisfiesConstraints(method.TypeParameters[i], arguments[i], method, inferred))
+            if (!SatisfiesConstraints(method.TypeParameters[i], arguments[i], method, inferred, compilation))
                 return null;
         }
         return method.Construct(arguments);
@@ -787,7 +790,7 @@ internal static class ForgeMatching
 
     private static bool SatisfiesConstraints(
         ITypeParameterSymbol typeParameter, ITypeSymbol argument, IMethodSymbol method,
-        Dictionary<ITypeParameterSymbol, ITypeSymbol> inferred)
+        Dictionary<ITypeParameterSymbol, ITypeSymbol> inferred, Compilation? compilation)
     {
         bool isNullableValueType = argument.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T;
         if (typeParameter.HasReferenceTypeConstraint && !argument.IsReferenceType) return false;
@@ -804,15 +807,61 @@ internal static class ForgeMatching
                 return false;
         }
         // Each constraint type, with the inferred type arguments in place of the method's type parameters
-        // (where T : IComparable<T>, where TOut : TIn), must be the argument itself, one of its base types or
-        // interfaces, or, for a type parameter argument, reachable through its own constraint types
-        var targets = ConversionTargets(argument).ToList();
+        // (where T : IComparable<T>, where TOut : TIn), must be one the argument converts to by an identity,
+        // implicit reference or boxing conversion (C# constraint satisfaction: variance included, so List<string>
+        // satisfies IEnumerable<object>; never a user-defined conversion). A nullable value type satisfies no
+        // interface constraint. Without a compilation, or for a constraint that can't be substituted, the constraint
+        // must be the argument itself, one of its base types or interfaces, or, for a type parameter argument,
+        // reachable through its own constraint types.
+        var csharp = compilation as CSharpCompilation;
+        List<ITypeSymbol>? targets = null;
         foreach (var constraint in typeParameter.ConstraintTypes)
         {
+            if (csharp != null && SubstituteMethodTypeParameters(constraint, method, inferred, csharp) is ITypeSymbol substituted)
+            {
+                var conversion = csharp.ClassifyConversion(argument, substituted);
+                bool satisfied = conversion.Exists && !conversion.IsUserDefined &&
+                                 (conversion.IsIdentity || (conversion.IsImplicit && (conversion.IsReference || conversion.IsBoxing)));
+                if (!satisfied || (isNullableValueType && conversion.IsBoxing))
+                    return false;
+                continue;
+            }
+            targets ??= ConversionTargets(argument).ToList();
             if (!targets.Any(t => MatchesConstraint(constraint, t, method, inferred)))
                 return false;
         }
         return true;
+    }
+
+    /// <summary>
+    /// <paramref name="type"/> with the method's type parameters replaced by their inferred arguments, or null when
+    /// one isn't inferred or the type can't be rebuilt (a generic type nested in a type that uses them).
+    /// </summary>
+    private static ITypeSymbol? SubstituteMethodTypeParameters(
+        ITypeSymbol type, IMethodSymbol method, Dictionary<ITypeParameterSymbol, ITypeSymbol> inferred, Compilation compilation)
+    {
+        if (!ContainsMethodTypeParameter(type, method))
+            return type;
+        switch (type)
+        {
+            case ITypeParameterSymbol typeParameter:
+                return inferred.TryGetValue(typeParameter, out var argument) ? argument : null;
+            case IArrayTypeSymbol array:
+                return SubstituteMethodTypeParameters(array.ElementType, method, inferred, compilation) is ITypeSymbol element
+                    ? compilation.CreateArrayTypeSymbol(element, array.Rank)
+                    : null;
+            case INamedTypeSymbol named when named.ContainingType == null || !ContainsMethodTypeParameter(named.ContainingType, method):
+                var arguments = new ITypeSymbol[named.TypeArguments.Length];
+                for (int i = 0; i < arguments.Length; i++)
+                {
+                    if (SubstituteMethodTypeParameters(named.TypeArguments[i], method, inferred, compilation) is not ITypeSymbol substituted)
+                        return null;
+                    arguments[i] = substituted;
+                }
+                return named.ConstructedFrom.Construct(arguments);
+            default:
+                return null;
+        }
     }
 
     /// <summary>The type, its base types and interfaces, and for a type parameter the same for each of its constraint types.</summary>

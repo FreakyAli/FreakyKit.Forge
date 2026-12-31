@@ -3003,20 +3003,37 @@ public sealed class ForgeGenerator : IIncrementalGenerator
     /// A profile method's assignment expression with its temporaries (<see cref="ElementVariable"/>,
     /// <see cref="EntryVariable"/>, chosen against the profile method's parameters) renamed to the ones the
     /// consuming method's parameters allow. A temporary never shares a name with a parameter of its method, and a
-    /// member access (<c>.x</c>) isn't touched, so every other occurrence of the name is the temporary.
+    /// member access (<c>.x</c>) isn't touched, so every other identifier with the name is the temporary. Only
+    /// identifier tokens are renamed: string and character literals (a dictionary key "x") keep their contents.
     /// </summary>
     private static string RenameTemporaries(string expr, IMethodSymbol profileMethod, IMethodSymbol consumingMethod)
     {
         var profileParameters = profileMethod.Parameters.Select(p => p.Name).ToList();
         var consumingParameters = consumingMethod.Parameters.Select(p => p.Name).ToList();
+        var renames = new Dictionary<string, string>();
         foreach (var preferred in new[] { "x", "__kvp" })
         {
             var profileName = TemporaryName(preferred, profileParameters);
             var consumingName = TemporaryName(preferred, consumingParameters);
             if (profileName != consumingName)
-                expr = Regex.Replace(expr, $@"(?<![\w.@]){Regex.Escape(profileName)}(?!\w)", consumingName);
+                renames[profileName] = consumingName;
         }
-        return expr;
+        if (renames.Count == 0)
+            return expr;
+
+        // Renamed simultaneously, so a temporary renamed to another's profile name isn't renamed twice
+        var result = new StringBuilder(expr.Length);
+        SyntaxToken previous = default;
+        foreach (var token in SyntaxFactory.ParseTokens(expr))
+        {
+            if (token.IsKind(SyntaxKind.IdentifierToken) && !previous.IsKind(SyntaxKind.DotToken) &&
+                renames.TryGetValue(token.Text, out var renamed))
+                result.Append(token.LeadingTrivia.ToFullString()).Append(renamed).Append(token.TrailingTrivia.ToFullString());
+            else
+                result.Append(token.ToFullString());
+            previous = token;
+        }
+        return result.ToString();
     }
 
     /// <summary>
@@ -5878,6 +5895,8 @@ public sealed class ForgeGenerator : IIncrementalGenerator
                     }
                     if (missingMapper != null)
                     {
+                        // Not inherited from this profile: a later profile's assignment may still claim the member
+                        seenDestNames.Remove(assignment.DestMemberName);
                         diagnostics.Add(DiagnosticInfo.Create(
                             ForgeDiagnostics.IncludesProfileMapperMissing,
                             GetSafeLocation(method),

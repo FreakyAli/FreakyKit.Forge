@@ -854,6 +854,11 @@ public sealed class PatternRuntimeTests : RuntimeScenarioTestBase
                     public static partial Result<TOut> ToResult<TIn, TOut>(Result<TIn> source, Func<TIn, TOut> map);
                 }
 
+                public static partial class Wrappers
+                {
+                    public static partial void Apply<TIn, TOut>(ApiResponse<TIn> source, ApiResponse<TOut> dest, Func<TIn, TOut> map);
+                }
+
                 public static class Scenario
                 {
                     public static string Run()
@@ -867,11 +872,14 @@ public sealed class PatternRuntimeTests : RuntimeScenarioTestBase
                         ApiResponse<string> names = personResponse.ToResponse(p => p.Name);
                         Result<PersonDto> result = Wrappers.ToResult(personResult, PersonForges.ToDto);
 
-                        return $"{people.Status}|{people.Data!.Name}|{people.Items[0].Name}|{orders.Status}|{orders.Data == null}|{names.Data}|{result.Ok}|{result.Value.Name}";
+                        var existingDtoResponse = new ApiResponse<PersonDto>();
+                        personResponse.Apply(existingDtoResponse, PersonForges.ToDto);
+
+                        return $"{people.Status}|{people.Data!.Name}|{people.Items[0].Name}|{orders.Status}|{orders.Data == null}|{names.Data}|{result.Ok}|{result.Value.Name}|{existingDtoResponse.Status}|{existingDtoResponse.Data!.Name}";
                     }
                 }
             }
             """);
-        Assert.Equal("200|Ann|Bo|404|True|Ann|True|Cy", result);
+        Assert.Equal("200|Ann|Bo|404|True|Ann|True|Cy|200|Ann", result);
     }
 }

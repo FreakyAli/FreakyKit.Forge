@@ -247,6 +247,109 @@ public sealed class GenericForgeMethodEdgeCaseTests : GeneratorTestBase
         Assert.Equal(expectNoCompatible, result.Diagnostics.Any(d => d.Id == "FKF536"));
     }
 
+    [Theory]
+    [InlineData("List<string>", "IEnumerable<object>", false)]   // implicit reference conversion through covariance
+    [InlineData("List<int>", "IEnumerable<object>", true)]       // no variance for value types
+    [InlineData("int?", "IComparable", true)]                    // a nullable value type satisfies no interface constraint
+    [InlineData("Rock", "Animal", true)]                         // a user-defined conversion doesn't satisfy a constraint
+    public void GenericProfile_ConstraintCheckedByConversion(string payload, string constraint, bool expectNoCompatible)
+    {
+        var result = RunGenerator(Source($$"""
+                public class Animal { }
+                public class Rock { public static implicit operator Animal(Rock r) => new Animal(); }
+                public class Base<T> { public int Version; }
+                public class BaseDto<T> { public int Version; }
+                public class Derived : Base<{{payload}}> { public string Name { get; set; } = ""; }
+                public class DerivedDto : BaseDto<{{payload}}> { public string Name { get; set; } = ""; }
+                [Forge]
+                public static partial class Profiles
+                {
+                    [ForgeMethod(ShouldIncludeFields = true)]
+                    public static partial BaseDto<T> ToBase<T>(Base<T> source) where T : {{constraint}};
+                }
+                [Forge, ForgeIncludes(typeof(Profiles))]
+                public static partial class Forges
+                {
+                    public static partial DerivedDto ToDto(Derived source);
+                }
+            """));
+
+        AssertNoErrors(result);
+        Assert.Equal(expectNoCompatible, result.Diagnostics.Any(d => d.Id == "FKF536"));
+        var generated = AssertGeneratedFiles(result, 2);
+        var toDto = generated.Substring(generated.IndexOf("DerivedDto ToDto(", System.StringComparison.Ordinal));
+        Assert.Equal(!expectNoCompatible, toDto.Contains("__result.Version = source.Version"));
+    }
+
+    [Fact]
+    public void GenericProfile_MemberDroppedForMissingMapper_LaterProfileStillAssignsIt()
+    {
+        // The first profile maps Value with Func<Item, ItemDto>, which the consuming method doesn't have (FKF547);
+        // the second maps it with its own nested forge method, so Value is inherited from the second
+        var result = RunGenerator(Source("""
+                public class Item { public int Id { get; set; } }
+                public class ItemDto { public int Id { get; set; } }
+                public class Base<T> { public T Value { get; set; } = default!; }
+                public class BaseDto<T> { public T Value { get; set; } = default!; }
+                public class Derived : Base<Item> { public string Name { get; set; } = ""; }
+                public class DerivedDto : BaseDto<ItemDto> { public string Name { get; set; } = ""; }
+                [Forge]
+                public static partial class MapperProfiles
+                {
+                    public static partial BaseDto<TOut> ToBase<TIn, TOut>(Base<TIn> source, Func<TIn, TOut> map);
+                }
+                [Forge]
+                public static partial class NestedProfiles
+                {
+                    public static partial ItemDto ToItemDto(Item source);
+                    [ForgeMethod(AllowNestedForging = true)]
+                    public static partial BaseDto<ItemDto> ToItems(Base<Item> source);
+                }
+                [Forge, ForgeIncludes(typeof(MapperProfiles), typeof(NestedProfiles))]
+                public static partial class Forges
+                {
+                    public static partial DerivedDto ToDto(Derived source);
+                }
+            """));
+
+        AssertNoErrors(result);
+        Assert.Contains(result.Diagnostics, d => d.Id == "FKF547");
+        Assert.DoesNotContain(result.Diagnostics, d => d.Id == "FKF542");
+        var generated = AssertGeneratedFiles(result, 3);
+        var toDto = generated.Substring(generated.IndexOf("DerivedDto ToDto(", System.StringComparison.Ordinal));
+        Assert.Contains("NestedProfiles.ToItemDto(source.Value)", toDto);
+    }
+
+    [Fact]
+    public void GenericProfile_TemporaryRenamed_LiteralWithItsNameUnchanged()
+    {
+        // The profile's element temporary is 'x'; the consuming method has a parameter named x, so its temporary is
+        // '__x1'. Only identifiers are renamed: the 'x' character literal of the inherited Rank fallback stays.
+        var result = RunGenerator(Source("""
+                public class Base<T> { public char? Rank; public List<int> Tags = new(); }
+                public class BaseDto<T> { [ForgeMap("Rank", DefaultValue = 'x')] public char Grade; public List<int> Tags = new(); }
+                public class Derived : Base<int> { public string Name { get; set; } = ""; }
+                public class DerivedDto : BaseDto<int> { public string Name { get; set; } = ""; }
+                [Forge]
+                public static partial class Profiles
+                {
+                    [ForgeMethod(ShouldIncludeFields = true)]
+                    public static partial BaseDto<T> ToBase<T>(Base<T> source);
+                }
+                [Forge, ForgeIncludes(typeof(Profiles))]
+                public static partial class Forges
+                {
+                    public static partial DerivedDto ToDto(Derived x);
+                }
+            """));
+
+        AssertNoErrors(result);
+        var generated = AssertGeneratedFiles(result, 2);
+        var toDto = generated.Substring(generated.IndexOf("DerivedDto ToDto(", System.StringComparison.Ordinal));
+        Assert.Contains("x.Rank ?? 'x'", toDto);
+        Assert.DoesNotContain("'__x1'", toDto);
+    }
+
     [Fact]
     public void GenericProfile_ConstructedForEachConsumer_ConstraintsShapeTheNullChecks()
     {

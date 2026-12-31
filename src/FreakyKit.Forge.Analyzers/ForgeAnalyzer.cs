@@ -369,6 +369,12 @@ public sealed class ForgeAnalyzer : DiagnosticAnalyzer
                 continue;
             }
 
+            // Hooks (void OnBefore*/OnAfter*, generic ones included: a generic OnAfter hook has the generic update
+            // shape) are called by forge methods, not forge methods themselves. The generator skips them before its
+            // explicit-mode and private filters, so FKF002/FKF010 don't apply to them.
+            if (!hasForgeAttr && IsHookName(method))
+                continue;
+
             // In explicit mode: methods without [Forge] get FKF002
             if (mode == ForgeMode.Explicit && !hasForgeAttr && isCandidate)
             {

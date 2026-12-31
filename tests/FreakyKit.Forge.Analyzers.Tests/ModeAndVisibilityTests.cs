@@ -8,6 +8,42 @@ namespace FreakyKit.Forge.Analyzers.Tests;
 /// </summary>
 public sealed class ModeAndVisibilityTests : AnalyzerTestBase
 {
+    // ─── Hooks are not forge methods ─────────────────────────────────────────
+
+    [Theory]
+    [InlineData("Implicit")]
+    [InlineData("Explicit")]
+    public void Hooks_DeclaredWithoutBody_NoFKF002OrFKF010(string mode)
+    {
+        // A declaration-only hook (private by default) has the update shape; a generic OnAfter hook has the generic
+        // update shape. The generator skips both before its explicit-mode and private filters.
+        var source = $$"""
+            using System;
+            using FreakyKit.Forge;
+            namespace TestNs
+            {
+                public class Source { public string Name { get; set; } = ""; }
+                public class Dest   { public string Name { get; set; } = ""; }
+                public class Box<T> { public T Value { get; set; } = default!; }
+
+                [Forge(Mode = ForgeMode.{{mode}})]
+                public static partial class MyForges
+                {
+                    [ForgeMethod]
+                    public static partial Dest ToDest(Source source);
+                    static partial void OnAfterToDest(Source source, Dest result);
+
+                    [ForgeMethod]
+                    public static partial Box<TOut> ToBox<TIn, TOut>(Box<TIn> source, Func<TIn, TOut> map);
+                    static partial void OnAfterToBox<TIn, TOut>(Box<TIn> source, Box<TOut> result);
+                }
+            }
+            """;
+
+        AssertNotContainsDiagnostic(source, "FKF002");
+        AssertNotContainsDiagnostic(source, "FKF010");
+    }
+
     // ─── FKF001: Explicit mode activated ─────────────────────────────────────
 
     [Fact]
