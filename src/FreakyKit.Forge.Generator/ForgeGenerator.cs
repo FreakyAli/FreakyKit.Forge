@@ -1754,7 +1754,7 @@ public sealed class ForgeGenerator : IIncrementalGenerator
                 var hookArguments = declared.Name == beforeName
                     ? new ITypeSymbol[] { sourceType }
                     : new ITypeSymbol[] { sourceType, destType };
-                if (ForgeMatching.TryConstructForParameters(declared, hookArguments) is not IMethodSymbol constructed)
+                if (ForgeMatching.TryConstructForParameters(declared, hookArguments, compilation) is not IMethodSymbol constructed)
                     continue;
                 m = constructed;
             }

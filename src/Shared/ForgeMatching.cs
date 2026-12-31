@@ -690,9 +690,11 @@ internal static class ForgeMatching
     /// A generic method constructed so its parameters are exactly <paramref name="parameterTypes"/> (type arguments
     /// inferred by matching each parameter type against the given one), or null when they don't fit, a type
     /// parameter isn't inferred, or a constraint is broken. Used for generic before/after hooks of generic forge
-    /// methods, whose type parameters may be named differently.
+    /// methods, whose type parameters may be named differently. Constraints are checked with
+    /// <paramref name="compilation"/>'s conversions when given (see <see cref="SatisfiesConstraints"/>).
     /// </summary>
-    public static IMethodSymbol? TryConstructForParameters(IMethodSymbol method, IReadOnlyList<ITypeSymbol> parameterTypes)
+    public static IMethodSymbol? TryConstructForParameters(
+        IMethodSymbol method, IReadOnlyList<ITypeSymbol> parameterTypes, Compilation? compilation = null)
     {
         if (!method.IsGenericMethod || method.Parameters.Length != parameterTypes.Count)
             return null;
@@ -702,7 +704,7 @@ internal static class ForgeMatching
             if (!InferTypeArguments(method.Parameters[i].Type, parameterTypes[i], method, inferred, exact: true))
                 return null;
         }
-        return ConstructIfSatisfied(method, inferred);
+        return ConstructIfSatisfied(method, inferred, compilation);
     }
 
     private static IMethodSymbol? ConstructIfSatisfied(
@@ -971,11 +973,12 @@ internal static class ForgeMatching
             var profileAssembly = profileClass.ContainingAssembly;
             var profileSrcMembers = CollectMembers(profileSrc, options.IncludeFields, isSourceSide: true, profileAssembly).Members;
             var profileDestMembers = CollectMembers(profileDest, options.IncludeFields, isSourceSide: false, profileAssembly).Members;
+            // The profile's mappers bind constructor parameters too (record PageDto<TOut>(TOut Value)), as in the generator
+            var profileMappers = GetMappers(profileMethod);
             ICollection<string> profileBoundKeys = options.IsUpdate
                 ? Array.Empty<string>()
-                : SelectConstructor(profileDest, profileSrcMembers, profileAssembly).BoundKeys();
+                : SelectConstructor(profileDest, profileSrcMembers, profileAssembly, profileMappers).BoundKeys();
             var profileUses = GetForgeUsesClasses(profileClass);
-            var profileMappers = GetMappers(profileMethod);
 
             foreach (var destMember in profileDestMembers.Values)
             {

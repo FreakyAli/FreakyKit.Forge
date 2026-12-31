@@ -196,4 +196,37 @@ public sealed class GenericForgeMethodAnalyzerTests : AnalyzerTestBase
 
         AssertToolchainContainsDiagnostic(source, "FKF200");
     }
+
+    [Fact]
+    public void ProfileConstructorParameterBoundByMapper_IsNotCountedAsAnInheritedAssignment()
+    {
+        // The profile's constructor sets Value through 'map', so the generated profile has no Value assignment for
+        // the consumer to inherit. The consumer doesn't include fields, so its generated method maps nothing (FKF042).
+        var source = $$"""
+            using System;
+            using FreakyKit.Forge;
+            namespace TestNs
+            {
+                public class Page<T> { public T Value = default!; }
+                public class PageDto<T> { public PageDto(T value) { Value = value; } public T Value; }
+                public class Search<T> : Page<T> { }
+                public class SearchDto<T> : PageDto<T> { public SearchDto() : base(default!) { } }
+
+                [Forge]
+                public static partial class Profiles
+                {
+                    [ForgeMethod(ShouldIncludeFields = true)]
+                    public static partial PageDto<TOut> ToPage<TIn, TOut>(Page<TIn> source, Func<TIn, TOut> map);
+                }
+
+                [Forge, ForgeIncludes(typeof(Profiles))]
+                public static partial class F
+                {
+                    public static partial SearchDto<B> ToSearch<A, B>(Search<A> source, Func<A, B> map);
+                }
+            }
+            """;
+
+        AssertContainsDiagnostic(source, "FKF042");
+    }
 }

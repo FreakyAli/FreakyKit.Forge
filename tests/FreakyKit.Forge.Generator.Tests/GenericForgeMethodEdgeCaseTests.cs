@@ -144,6 +144,27 @@ public sealed class GenericForgeMethodEdgeCaseTests : GeneratorTestBase
         Assert.DoesNotContain(result.Diagnostics, d => d.Id == "FKF051");
     }
 
+    [Theory]
+    [InlineData("List<string>", true)]   // TIn → IEnumerable<object> through covariance satisfies A's constraint
+    [InlineData("List<int>", false)]     // no variance for value types: the hook doesn't apply
+    public void GenericHook_ConstraintCheckedByConversion(string sourceConstraint, bool expectCalled)
+    {
+        var result = RunGenerator(Source($$"""
+                public class Box<T> { public T Value { get; set; } = default!; }
+                [Forge]
+                public static partial class Forges
+                {
+                    public static partial Box<TOut> Map<TIn, TOut>(Box<TIn> source, Func<TIn, TOut> map) where TIn : {{sourceConstraint}};
+                    static partial void OnBeforeMap<A>(Box<A> source) where A : IEnumerable<object>;
+                }
+            """));
+
+        AssertNoErrors(result);
+        var generated = AssertSingleGeneratedFile(result);
+        Assert.Equal(expectCalled, generated.Contains("OnBeforeMap(source);"));
+        Assert.Equal(expectCalled, result.Diagnostics.Any(d => d.Id == "FKF050"));
+    }
+
     [Fact]
     public void GenericMethod_IsNotANestedForgeCandidate()
     {
