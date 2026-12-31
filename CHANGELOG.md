@@ -17,6 +17,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `[ForgePolymorphic]` attribute for derived type dispatch via switch expressions
 - FKF800–FKF807 diagnostics for polymorphic mapping validation
 - Diagnostics for cases the generator previously skipped silently: FKF021 (`[ForgeMethod]` on an invalid method shape), FKF204 (unsupported source/destination type, e.g. array ↔ object), FKF543 (included profile method has errors, so nothing is inherited), FKF544 (flattening name match with a type mismatch), FKF808 (invalid `[ForgePolymorphic]` arguments), FKF113 (private/protected member with a same-named counterpart is not accessible to generated code), FKF514 (`GenerateExpression = true` but no expression property generated — collection/dictionary methods, or every member excluded)
+- Generic forge methods: one declaration maps a generic wrapper for every payload type. The method declares type parameters and takes the source followed by one `Func<TIn, TOut>` mapper per type pair (`ApiResponse<TOut> ToResponse<TIn, TOut>(ApiResponse<TIn> source, Func<TIn, TOut> map)`); the generator maps the wrapper's own members and calls a mapper for payload members (null values aren't passed to it), collection elements, dictionary values and constructor parameters. Collection and dictionary projections can be generic; constraints are repeated on the implementation and the generic extension forwarder; generic before/after hooks are called. Update methods can be generic (`void Apply<TIn, TOut>(Box<TIn> source, Box<TOut> dest, Func<TIn, TOut> map)`). The analyzer decides members with the same mappers. A `Nullable<T>` value isn't passed to a mapper either; the extension forwarder passes its type arguments explicitly (a type parameter only the return type mentions works); a generic hook is matched by inferring its type arguments, so its type parameters may have other names; generic methods aren't nested forge candidates
+- Generic methods in `[ForgeIncludes]` profiles are inherited: the profile method's type arguments are inferred from the consuming method's source and destination types (or a base type / interface of them with the same generic definition), and the profile is decided for those types. An inherited assignment that calls a profile mapper calls the consuming method's mapper with the same types; a profile that can't be constructed (type parameter not inferred, inferred two ways, or constraint broken) doesn't apply. Constraints are checked with the inferred types in place, including ones that mention other type parameters (`where T : IComparable<T>`, `where TOut : TIn`), and a consuming method's type parameter meets them through its own constraints. Each consuming method gets its own constructed profile, so type parameters that share a name but not constraints don't share generated code
+- FKF547 (Warning): an inherited assignment calls a generic profile's mapper and the consuming method has no mapper with the same types, so that member isn't inherited
+- FKF114 (Error): with `StrictMapping = true`, a destination member that matches a source member by name but can't be assigned (get-only, `private set`, readonly field, init-only in an update) fails the build. Without strict mapping it stays FKF107 (Info)
+- FKF545 (Error): a generic forge method uses `GenerateExpression`, `[ForgePolymorphic]` or dictionary ↔ object conversion, which generic methods don't support
+- FKF546 (Warning): a mapper parameter of a generic forge method is never called
+- FKF022 (Info): a forge-shaped partial declaration in an implicit-mode class has a hand-written implementation part, so Forge doesn't generate it. It gets no extension forwarder, isn't inherited through `[ForgeIncludes]` and isn't an overload of generated methods; generated methods can still call it as a nested forge method
 - FKF703 (Warning): a dictionary-to-object destination member is get-only or `init`-only. The method assigns after `new T()`, so the member is skipped and keeps its initial value; previously the generated code didn't compile (CS0200/CS8852)
 - FKF506 now reports members dropped while inlining nested forge methods into an expression property, with the full member path (e.g. `Address.Zip`) and a specific reason; previously these were dropped silently. FKF506/FKF508/FKF509 from expression inlining now carry the forge method's source location
 - Code fix providers: FKF109 (remove conflicting `[ForgeMap]`), FKF112 (remove self-referencing `[ForgeMap]`), FKF524/FKF525/FKF526/FKF538 (add missing `[Forge]` to class)
@@ -28,11 +35,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - `FreakyKit.Forge.Generator` now depends on `FreakyKit.Forge.Analyzers`, so a single `PackageReference` installs the generator, analyzer, and code fixes. Projects that already reference both packages keep working (the analyzer is loaded once). Several "member skipped" diagnostics are analyzer-only, so generator-only installs previously lost them
+- `[ForgeMap(Condition = ...)]` methods may take a base class or interface of the source type (`bool HasStatus(EntityBase source)` for a `Person : EntityBase` source); previously the parameter had to be exactly the source type (FKF511)
+- Condition method lookup also searches `[ForgeIncludes]` profile classes, after the forge class and its `[ForgeUses]` classes, so a condition declared on a profile works for the derived forges that include it
+- The generator and the analyzer collect a type's members, look up converters and nested forge methods, select the destination constructor, and decide each member (constructor-bound, read-only, matched and how, flattened, unmatched) through one shared implementation (`src/Shared/ForgeMatching.cs`), so the analyzer's member diagnostics (FKF100, FKF101, FKF102, FKF103, FKF107, FKF108, FKF109, FKF110, FKF111, FKF112, FKF202, FKF300) come from the same decisions as the generated code
+- A collection or dictionary member whose elements / values only a nested forge method could map, with `AllowNestedForging` off, behaves like any member that needs a disabled nested forge method: FKF300 and the member is skipped. Previously the generator reported FKF200 (an error) and generated nothing for the class
+- A dictionary-to-object destination property with a `private set` is reported as FKF703 (it keeps its initial value); previously it was left out without a diagnostic
+- FKF503 (destination type is abstract, an interface, or a static class) is reported by the generator instead of the analyzer, and replaces the FKF502 the generator used to report next to it
+- Constructor parameters match source members ignoring nullable reference annotations at every level (`List<string?>` source → `List<string>` parameter), as member matching already did
+- FKF021: a generic method with `[ForgeMethod]` is reported only when it isn't a valid generic forge method (a parameter after the source, or after the destination for an update method, that isn't a `Func<TIn, TOut>`, or two mappers for one type pair); previously every generic method was
+- `StrictMapping = true` now fails on a name match the generated code can't assign (FKF114, Error); previously it was reported as FKF107 (Info) and strict mode passed with the member never mapped. Builds that relied on this need a setter, a constructor parameter or `[ForgeIgnore]` on the member
+- A `[Forge]` class with no forge methods to generate no longer produces an empty generated file
+- FKF527/FKF528 (`[ForgeMap]` / `[ForgeIgnore]` has no effect) look the type up in a table of forge source/destination types built once per compilation and cached between edits; previously every attributed member walked every syntax tree on every edit
+- FKF505 and FKF800–FKF804, FKF806 messages no longer end with a period, like the rest of Forge's single-sentence messages (RS1032). Only the message text changes; IDs and severities don't
 
 ### Fixed
 
 **Generated code**
 
+- Parameter names that are C# keywords (`@event`, `@class`) are written escaped in the generated method and the extension forwarder; they were written bare and failed to compile
+- A parameter named `x` (or `__kvp`) no longer clashes with the generated `Select(x => ...)` lambda (or dictionary entry variable): the temporary takes another name (`__x1`)
+- A `[ForgeMap(Condition = ...)]` method with overloads is called with the source cast to the validated overload's parameter type; the plain call could bind to a more specific overload with another return type, or be ambiguous between two interface overloads (CS0121)
+- Constructors with array (or other non-named-type) parameters are used: the parameter-type accessibility check treated `int[]` as inaccessible, so the constructor was rejected with FKF502
+- An abstract destination with a public constructor no longer generates `new Dest()` (CS0144); generation stops with FKF503
+- A `private` nested forge method on a `[ForgeUses]` class is no longer called from the consuming class (the generated code failed with CS0122); like converters, only methods the consuming class can access are used, otherwise the member is reported as FKF200
+- `[ForgeMap]` options (`IgnoreIfNull`, `IgnoreIfDefault`, `DefaultValue`, `ShareReference`, `Condition`) on a member declared on a **base type** of the source or destination are applied; previously only members declared on the type itself were read, and inherited options were silently ignored
 - Generated code names a type `global::`-qualified when its short name would be ambiguous (e.g. `Shop.Data.Order` and `Shop.Contracts.Order` in one mapping, or a same-named type in an imported namespace) and for nested types (`Models.PersonDto`). Previously these failed with CS0104/CS0246. Unambiguous names stay short, so other generated code is unchanged
 - `[ForgeMap(DefaultValue = SomeEnum.Member)]` works for members other than the first: the fallback was emitted as the underlying integer, which only converts implicitly when it is 0 (CS0029)
 - `float`/`double`/`decimal` `DefaultValue` literals are generated with invariant culture; on machines using ',' as the decimal separator they were emitted as `1,5d` and failed to compile
@@ -44,6 +70,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A get-only destination property declared on a base class is no longer assigned (CS0200). Read-only and init-only detection searches base types and uses the most-derived declaration, so a derived `new` property with a setter is still mapped
 - Two files of the same partial forge class can define the same `using` alias differently. Aliases were copied into the generated file, where the duplicate failed with CS1537; they're no longer copied (generated code never refers to them)
 - `internal` members of an assembly that grants the forge assembly `[InternalsVisibleTo]` are mapped. They were treated as inaccessible and skipped
+- A forge-shaped declaration with a separate hand-written implementation part no longer gets a second, generated body (the build failed with CS0757/CS0121 and no Forge diagnostic). In implicit mode it's skipped with FKF022; with `[ForgeMethod]` (either mode) the analyzer reports FKF020 on the body
+- FKF527/FKF528 (`[ForgeMap]` / `[ForgeIgnore]` has no effect) are no longer reported on a member of a generic type (`Envelope<T>`) that a forge method maps from or to as a constructed type (`Envelope<Person>`); types are now compared by generic definition
+- Generated XML doc comments link generic types correctly (`<see cref="Dictionary{T1, T2}">Dictionary&lt;string, PersonDto&gt;</see>`); the cref used to carry the type arguments, which is invalid (CS1584/CS1658 with documentation generation on). Arrays, nullable types and tuples are shown as `<c>` text
+- FKF314 (`NullFallback` has no effect on a value type) is no longer reported for a member whose type is an unconstrained type parameter, which can hold null
+- An expression property that can't inline a hand-written nested forge method reports FKF506 with that reason, instead of saying the method is declared in another forge class
+- A member an included `[ForgeIncludes]` profile assigns through something the consuming method can't use itself (e.g. the profile's own nested forge method, with `AllowNestedForging` on the profile method) no longer fails the consuming method with FKF200; the merged profile assignment maps it
+
+**Analyzer**
+
+- Create methods between two collections or two dictionaries (projections) no longer report the collection types' own members (`List<T>.Count`, `Capacity`, ...) as FKF107/FKF100/FKF101 (or their strict-mode errors)
+- A destination member set through a constructor parameter with its name is no longer reported as FKF107 (FKF114 in strict mode) when `[ForgeMap]` gives the member another key
+- A source member only a `[ForgeIncludes]` profile assignment reads is reported as unused (FKF101/FKF111) when the consuming method assigns that destination member itself, so the profile assignment isn't kept (FKF537); likewise for a later profile's duplicate assignment (FKF542)
+- Members only an included `[ForgeIncludes]` profile maps (e.g. the profile flattens `Customer.Name` into `CustomerName`) are no longer reported as FKF100/FKF110, and the source members those assignments read no longer as FKF101/FKF111. Nor are they FKF300 when the consuming method has nested forging off
+- A source member read by a `[ForgeMap]`-renamed constructor parameter (`Dst([ForgeMap("FullName")] string name)`) is no longer reported as unused (FKF101)
 
 **Flattening**
 
@@ -75,6 +115,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 **Analyzer and diagnostics**
 
+- No false FKF107 for get-only members set through an `internal` constructor (or one with array parameters): the analyzer only considered public constructors when deciding which members the constructor sets
+- FKF300 (nested forging disabled) is reported when the nested forge method is on a `[ForgeUses]` class; previously the analyzer only searched the forge class itself, so the member was skipped with no diagnostic. A converter on a `[ForgeUses]` class that handles the member no longer gets a false FKF300 from a local nested forge method
+- Update methods whose destination's only settable members are inherited no longer lose all their analyzer diagnostics: the analyzer's FKF041 check looked only at members declared on the destination type and stopped analyzing the method
 - FKF100/FKF101/FKF107/FKF300 messages show declared member names (`PasswordHash`) instead of lowercased lookup keys (`passwordhash`)
 - FKF527/FKF528 no longer claim that `[ForgeMap]`/`[ForgeIgnore]` on a source member "has no effect" — both take effect there (key rename, `DefaultValue`, exclusion). They now fire only when the type isn't mapped by any forge method, or `Side` names a side the type is never used on
 - The analyzer no longer reports FKF020 on `OnBefore*`/`OnAfter*` hook implementations

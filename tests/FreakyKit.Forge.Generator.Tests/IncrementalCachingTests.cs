@@ -21,6 +21,7 @@ public sealed class IncrementalCachingTests
 {
     private const string ForgeClassesStep = "ForgeClasses";
     private const string ValidationStep = "Validation";
+    private const string TypeUsageStep = "TypeUsage";
 
     private const string ForgeFile = """
         using FreakyKit.Forge;
@@ -43,6 +44,16 @@ public sealed class IncrementalCachingTests
         {
             public class Person    { public string Name { get; set; } = ""; }
             public class PersonDto { public string Name { get; set; } = ""; }
+        }
+        """;
+
+    // [ForgeMap] on a type no forge method maps: FKF527
+    private const string AnnotatedFile = """
+        using FreakyKit.Forge;
+        namespace TestNs
+        {
+            public class Orphan    { [ForgeMap("Label")] public string Name { get; set; } = ""; }
+            public class OrphanDto { public string Label { get; set; } = ""; }
         }
         """;
 
@@ -114,13 +125,44 @@ public sealed class IncrementalCachingTests
     }
 
     [Fact]
+    public void UnrelatedEdit_AttributeChecksUseCachedTypeUsage()
+    {
+        // FKF527/FKF528: the forge type-usage index is rebuilt from per-class values and compares equal, so the
+        // attribute checks aren't recomputed and their diagnostics are still reported
+        var (driver, compilation) = RunInitial();
+
+        var edited = ReplaceTree(compilation, UnrelatedFile, UnrelatedFile.Replace("int Value", "int Value2"));
+        driver = driver.RunGenerators(edited);
+        var result = driver.GetRunResult().Results.Single();
+
+        AssertAllOutputs(result.TrackedSteps[TypeUsageStep], IncrementalStepRunReason.Unchanged, IncrementalStepRunReason.Cached);
+        Assert.Single(result.Diagnostics, d => d.Id == "FKF527");
+    }
+
+    [Fact]
+    public void NewForgeMethodForAnnotatedType_ClearsFKF527()
+    {
+        var (driver, compilation) = RunInitial();
+        Assert.Single(driver.GetRunResult().Results.Single().Diagnostics, d => d.Id == "FKF527");
+
+        var edited = ReplaceTree(compilation, ForgeFile, ForgeFile.Replace(
+            "public static partial PersonDto ToDto(Person source);",
+            "public static partial PersonDto ToDto(Person source);\n        public static partial OrphanDto ToOrphan(Orphan source);"));
+        driver = driver.RunGenerators(edited);
+        var result = driver.GetRunResult().Results.Single();
+
+        Assert.Contains(result.TrackedSteps[TypeUsageStep].SelectMany(s => s.Outputs), o => o.Reason == IncrementalStepRunReason.Modified);
+        Assert.DoesNotContain(result.Diagnostics, d => d.Id == "FKF527");
+    }
+
+    [Fact]
     public void PipelineValues_DoNotHoldCompilationOrSymbols()
     {
         var (driver, _) = RunInitial();
         var result = driver.GetRunResult().Results.Single();
 
         foreach (var step in result.TrackedSteps
-                     .Where(kvp => kvp.Key == ForgeClassesStep || kvp.Key == ValidationStep)
+                     .Where(kvp => kvp.Key == ForgeClassesStep || kvp.Key == ValidationStep || kvp.Key == TypeUsageStep)
                      .SelectMany(kvp => kvp.Value))
         {
             foreach (var (value, _) in step.Outputs)
@@ -139,6 +181,7 @@ public sealed class IncrementalCachingTests
                 CSharpSyntaxTree.ParseText(ForgeFile, path: "PersonForges.cs"),
                 CSharpSyntaxTree.ParseText(TypesFile, path: "Types.cs"),
                 CSharpSyntaxTree.ParseText(UnrelatedFile, path: "Unrelated.cs"),
+                CSharpSyntaxTree.ParseText(AnnotatedFile, path: "Annotated.cs"),
             },
             References,
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));

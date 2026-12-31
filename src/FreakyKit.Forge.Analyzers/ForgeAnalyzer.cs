@@ -30,6 +30,7 @@ public sealed class ForgeAnalyzer : DiagnosticAnalyzer
             ForgeDiagnostics.PrivateMethodIgnored,
             ForgeDiagnostics.PrivateVisibilityEnabled,
             ForgeDiagnostics.ForgeMethodDeclaresBody,
+            ForgeDiagnostics.ForgeMethodImplementedByHand,
             ForgeDiagnostics.ForgeMethodInvalidShape,
             ForgeDiagnostics.MemberNotAccessible,
             ForgeDiagnostics.ForgeMethodNameOverloaded,
@@ -40,6 +41,7 @@ public sealed class ForgeAnalyzer : DiagnosticAnalyzer
             ForgeDiagnostics.DestinationMemberMissing,
             ForgeDiagnostics.SourceMemberUnused,
             ForgeDiagnostics.StrictDestinationMemberMissing,
+            ForgeDiagnostics.StrictReadOnlyDestinationMember,
             ForgeDiagnostics.StrictSourceMemberUnused,
             ForgeDiagnostics.IncompatibleMemberTypes,
             ForgeDiagnostics.NestedForgingDisabled,
@@ -119,7 +121,8 @@ public sealed class ForgeAnalyzer : DiagnosticAnalyzer
         "FKF030", "FKF040", "FKF041", "FKF105",
         "FKF200", "FKF201", "FKF203",
         "FKF400", "FKF401",
-        "FKF500", "FKF501", "FKF502",
+        "FKF500", "FKF501", "FKF502", "FKF503",
+        "FKF545", "FKF546",
         "FKF800", "FKF801", "FKF802", "FKF803", "FKF804", "FKF805", "FKF806");
 
     private static void Report(SymbolAnalysisContext context, Diagnostic diagnostic)
@@ -237,13 +240,7 @@ public sealed class ForgeAnalyzer : DiagnosticAnalyzer
             if (!hasPartialWithBody) continue;
 
             bool hasForgeAttr = HasForgeAttribute(impl);
-            bool looksLikeCreateShape = !impl.ReturnsVoid &&
-                                        impl.Parameters.Length == 1 &&
-                                        impl.TypeParameters.Length == 0;
-            bool looksLikeUpdateShape = impl.ReturnsVoid &&
-                                        impl.Parameters.Length == 2 &&
-                                        impl.TypeParameters.Length == 0;
-            bool looksLikeForgeShape = looksLikeCreateShape || looksLikeUpdateShape;
+            bool looksLikeForgeShape = ForgeMatching.GetSignatureShapeViolation(impl) == null;
             if (!looksLikeForgeShape && !hasForgeAttr) continue;
 
             // Void OnBefore*/OnAfter* methods are hooks, not forge methods (the generator skips them
@@ -308,7 +305,7 @@ public sealed class ForgeAnalyzer : DiagnosticAnalyzer
             // Include all accessible converters, including private ones on the same class
 
             // Same key as converter lookup: `string` and `string?` are one type pair
-            var pairKey = (TypeIdentity(member.Parameters[0].Type), TypeIdentity(member.ReturnType));
+            var pairKey = (ForgeMatching.TypeIdentity(member.Parameters[0].Type), ForgeMatching.TypeIdentity(member.ReturnType));
             if (!convertersByTypePair.TryGetValue(pairKey, out var bucket))
             {
                 bucket = new List<IMethodSymbol>();
@@ -348,6 +345,34 @@ public sealed class ForgeAnalyzer : DiagnosticAnalyzer
             bool isCandidate = IsForgeMethodCandidate(method);
 
             if (!isCandidate && !hasForgeAttr)
+                continue;
+
+            // A declaration with a hand-written implementation part is never generated (same rule as the
+            // generator, which skips it). With [ForgeMethod] the body contradicts the attribute: FKF020 on the
+            // body. Otherwise, in implicit mode, FKF022 says why it isn't generated. Hooks (void OnBefore*/OnAfter*)
+            // are meant to be hand-written, and explicit mode only generates [ForgeMethod] methods anyway.
+            var handWritten = ForgeMatching.GetHandWrittenImplementation(method);
+            if (handWritten != null)
+            {
+                if (hasForgeAttr)
+                {
+                    var bodyLoc = handWritten.Locations.FirstOrDefault();
+                    if (bodyLoc != null)
+                        Report(context, Diagnostic.Create(ForgeDiagnostics.ForgeMethodDeclaresBody, bodyLoc, method.Name));
+                }
+                else if (mode == ForgeMode.Implicit && !IsHookName(method))
+                {
+                    var loc022 = method.Locations.FirstOrDefault();
+                    if (loc022 != null)
+                        Report(context, Diagnostic.Create(ForgeDiagnostics.ForgeMethodImplementedByHand, loc022, method.Name));
+                }
+                continue;
+            }
+
+            // Hooks (void OnBefore*/OnAfter*, generic ones included: a generic OnAfter hook has the generic update
+            // shape) are called by forge methods, not forge methods themselves. The generator skips them before its
+            // explicit-mode and private filters, so FKF002/FKF010 don't apply to them.
+            if (!hasForgeAttr && IsHookName(method))
                 continue;
 
             // In explicit mode: methods without [Forge] get FKF002
@@ -425,33 +450,18 @@ public sealed class ForgeAnalyzer : DiagnosticAnalyzer
 
     private static void AnalyzeForgeMethod(SymbolAnalysisContext context, IMethodSymbol method, INamedTypeSymbol forgeClass)
     {
-        // FKF020: method has a body
-        if (HasImplementationBody(method, context.CancellationToken))
-        {
-            var loc = method.Locations.FirstOrDefault();
-            if (loc != null)
-            {
-                Report(context, Diagnostic.Create(
-                    ForgeDiagnostics.ForgeMethodDeclaresBody,
-                    loc,
-                    method.Name));
-            }
-            return; // Cannot analyze further
-        }
-
         // ── Polymorphic dispatch detection ───────────────────────────────────
         var polymorphicAttrs = method.GetAttributes()
             .Where(a => a.AttributeClass?.ToDisplayString() == "FreakyKit.Forge.ForgePolymorphicAttribute")
             .ToList();
 
+        // Polymorphic dispatch methods map no members. Their diagnostics (FKF800–FKF806) are generator-owned:
+        // the generator resolves the dispatch targets and reports them.
         if (polymorphicAttrs.Count > 0)
-        {
-            AnalyzePolymorphicMethod(context, method, forgeClass, polymorphicAttrs);
             return;
-        }
 
         // Detect update vs create shape
-        bool isUpdate = method.ReturnsVoid && method.Parameters.Length == 2 && method.TypeParameters.Length == 0;
+        bool isUpdate = ForgeMatching.IsUpdateShape(method);
 
         INamedTypeSymbol? sourceType;
         INamedTypeSymbol? destType;
@@ -463,8 +473,8 @@ public sealed class ForgeAnalyzer : DiagnosticAnalyzer
         }
         else
         {
-            if (method.Parameters.Length != 1) return;
-            if (method.ReturnsVoid) return;
+            // Create, or generic create (source plus Func mappers)
+            if (method.ReturnsVoid || ForgeMatching.GetSignatureShapeViolation(method) != null) return;
 
             sourceType = method.Parameters[0].Type as INamedTypeSymbol;
             destType = method.ReturnType as INamedTypeSymbol;
@@ -487,8 +497,6 @@ public sealed class ForgeAnalyzer : DiagnosticAnalyzer
 
         var forgeAttr = GetForgeAttribute(method);
         bool includeFields = forgeAttr != null && GetBoolProperty(forgeAttr, "ShouldIncludeFields");
-        bool allowNested = forgeAttr != null && GetBoolProperty(forgeAttr, "AllowNestedForging");
-        bool allowFlattening = forgeAttr != null && GetBoolProperty(forgeAttr, "AllowFlattening");
         bool strictMapping = forgeAttr != null && GetBoolProperty(forgeAttr, "StrictMapping");
 
         // FKF401: fields enabled
@@ -504,8 +512,15 @@ public sealed class ForgeAnalyzer : DiagnosticAnalyzer
             }
         }
 
+        // A create method between two collections or dictionaries is a projection: the generator maps elements /
+        // values, never the collection types' own members (Count, Capacity, ...), so there's nothing member-wise to report
+        if (!isUpdate && IsCollectionType(sourceType) && IsCollectionType(destType))
+            return;
+
         // Collect source members
         var forgeAssembly = forgeClass.ContainingAssembly;
+        // Generic forge methods: Func<TIn, TOut> mapper parameters map what only they can map
+        var mappers = ForgeMatching.GetMappers(method);
         var sourceMembers = CollectMembers(sourceType, includeFields, context, method, isSourceSide: true, forgeAssembly: forgeAssembly);
 
         // Collect dest members
@@ -513,623 +528,193 @@ public sealed class ForgeAnalyzer : DiagnosticAnalyzer
 
         if (isUpdate)
         {
-            // FKF041: check that dest type has at least one settable member
-            bool hasSettable = false;
-            foreach (var kvp in destMembers)
-            {
-                bool isWritable = false;
-
-                foreach (var member in destType.GetMembers())
-                {
-                    if (member.IsStatic) continue;
-                    if (member.DeclaredAccessibility == Accessibility.Private) continue;
-
-                    if (kvp.Value.IsField && member is IFieldSymbol field)
-                    {
-                        var mapName = GetForgeMapName(field);
-                        var effectiveKey = (mapName ?? field.Name).ToLowerInvariant();
-                        if (effectiveKey == kvp.Key)
-                        {
-                            isWritable = !field.IsReadOnly && !field.IsConst;
-                            break;
-                        }
-                    }
-                    else if (!kvp.Value.IsField && member is IPropertySymbol prop && !prop.IsIndexer)
-                    {
-                        var mapName = GetForgeMapName(prop);
-                        var effectiveKey = (mapName ?? prop.Name).ToLowerInvariant();
-                        if (effectiveKey == kvp.Key)
-                        {
-                            isWritable = prop.SetMethod != null && !prop.SetMethod.IsInitOnly && IsMemberAccessibleFromStaticContext(prop.SetMethod, forgeAssembly);
-                            break;
-                        }
-                    }
-                }
-
-                if (isWritable)
-                {
-                    hasSettable = true;
-                    break;
-                }
-            }
-
+            // FKF041 (generator-owned): the destination has nothing an update can assign. The generator
+            // reports it and generates nothing, so there is nothing further to analyze. Same rule as the generator.
+            bool hasSettable = destMembers.Keys.Any(key =>
+                !ForgeMatching.IsReadOnlyMember(destType, key, forgeAssembly) &&
+                !ForgeMatching.IsInitOnlyMember(destType, key, forgeAssembly));
             if (!hasSettable)
-            {
-                var loc = method.Locations.FirstOrDefault();
-                if (loc != null)
-                {
-                    Report(context, Diagnostic.Create(
-                        ForgeDiagnostics.UpdateDestinationNoSettableMembers,
-                        loc,
-                        method.Name,
-                        destType.Name));
-                }
-                return; // Cannot analyze further
-            }
+                return;
+        }
 
-            // Skip construction analysis for update methods
-        }
-        HashSet<string> constructorBoundKeys;
-        if (isUpdate)
-        {
-            constructorBoundKeys = new HashSet<string>();
-            // Skip construction analysis for update methods
-        }
-        else
-        {
-            // Analyze construction (only for create methods)
-            constructorBoundKeys = AnalyzeConstruction(context, method, destType, sourceMembers);
-        }
+        // The constructor the generator will call (shared selection). Construction diagnostics (FKF500–FKF503)
+        // are generator-owned; the analyzer only needs which members and source members it covers.
+        var construction = isUpdate
+            ? new ConstructorSelection(ConstructionOutcome.Parameterless)
+            : ForgeMatching.SelectConstructor(destType, sourceMembers, forgeAssembly, mappers);
 
         // Analyze member matching
-        AnalyzeMemberMatching(context, method, sourceType, destType, sourceMembers, destMembers, allowNested, allowFlattening, forgeClass, constructorBoundKeys, isUpdate, strictMapping);
+        AnalyzeMemberMatching(context, method, sourceType, destType, sourceMembers, destMembers, construction, forgeClass, strictMapping, mappers);
     }
 
-    private static void AnalyzePolymorphicMethod(
-        SymbolAnalysisContext context,
-        IMethodSymbol method,
-        INamedTypeSymbol forgeClass,
-        List<AttributeData> polymorphicAttrs)
-    {
-        var loc = method.Locations.FirstOrDefault();
-        if (loc == null) return;
-
-        if (method.Parameters.Length != 1 || method.ReturnsVoid)
-        {
-            Report(context, Diagnostic.Create(
-                ForgeDiagnostics.PolymorphicIncompatibleOptions,
-                loc,
-                method.Name,
-                "update method shape (void return, two parameters)"));
-            return;
-        }
-
-        var srcType = method.Parameters[0].Type;
-        var destType = method.ReturnType;
-        var srcFqn = srcType.ToDisplayString();
-        var destFqn = destType.ToDisplayString();
-        var compilation = context.Compilation;
-
-        // FKF804/FKF805: Validate [ForgeMethod] options are not set
-        var forgeAttr = GetForgeAttribute(method);
-        if (forgeAttr != null)
-        {
-            foreach (var namedArg in forgeAttr.NamedArguments)
-            {
-                if (namedArg.Key == "GenerateExpression" && namedArg.Value.Value is true)
-                {
-                    Report(context, Diagnostic.Create(
-                        ForgeDiagnostics.PolymorphicExpressionNotSupported,
-                        loc,
-                        method.Name));
-                }
-                else
-                {
-                    var isDefault = namedArg.Key switch
-                    {
-                        "ShouldIncludeFields" => namedArg.Value.Value is false,
-                        "AllowNestedForging" => namedArg.Value.Value is false,
-                        "AllowFlattening" => namedArg.Value.Value is false,
-                        "StrictMapping" => namedArg.Value.Value is false,
-                        "MappingStrategy" => namedArg.Value.Value is int ms && ms == 0,
-                        "IgnoreIfNull" => namedArg.Value.Value is int iin && iin == 0,
-                        "ShareReference" => namedArg.Value.Value is int sr && sr == 0,
-                        _ => true
-                    };
-
-                    if (!isDefault)
-                    {
-                        Report(context, Diagnostic.Create(
-                            ForgeDiagnostics.PolymorphicIncompatibleOptions,
-                            loc,
-                            method.Name,
-                            namedArg.Key));
-                    }
-                }
-            }
-        }
-
-        // Collect candidate methods from forge class + included classes
-        var candidateMethods = new List<IMethodSymbol>();
-        foreach (var m in forgeClass.GetMembers().OfType<IMethodSymbol>())
-        {
-            if (m.IsStatic && (m.IsPartialDefinition || m.PartialDefinitionPart != null))
-                candidateMethods.Add(m);
-        }
-
-        var forgeUsesAttr = forgeClass.GetAttributes()
-            .FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == "FreakyKit.Forge.ForgeUsesAttribute");
-        if (forgeUsesAttr != null && forgeUsesAttr.ConstructorArguments.Length > 0)
-        {
-            var typeConstants = forgeUsesAttr.ConstructorArguments[0].Values;
-            foreach (var tc in typeConstants)
-            {
-                if (tc.Value is INamedTypeSymbol includedClass)
-                {
-                    foreach (var m in includedClass.GetMembers().OfType<IMethodSymbol>())
-                    {
-                        if (m.IsStatic && (m.IsPartialDefinition || m.PartialDefinitionPart != null))
-                            candidateMethods.Add(m);
-                    }
-                }
-            }
-        }
-
-        var seenDerivedTypes = new HashSet<string>();
-        var derivedTypeOrder = new List<(INamedTypeSymbol Type, string ShortName)>();
-
-        foreach (var attr in polymorphicAttrs)
-        {
-            if (attr.ConstructorArguments.Length < 2) continue;
-
-            var derivedTypeArg = attr.ConstructorArguments[0];
-            var methodNameArg = attr.ConstructorArguments[1];
-
-            if (derivedTypeArg.Value is not INamedTypeSymbol derivedSourceType) continue;
-            if (methodNameArg.Value is not string targetMethodName) continue;
-
-            var derivedFqn = derivedSourceType.ToDisplayString();
-            var derivedShort = derivedSourceType.Name;
-
-            // FKF806: Duplicate derived source type
-            if (!seenDerivedTypes.Add(derivedFqn))
-            {
-                Report(context, Diagnostic.Create(
-                    ForgeDiagnostics.PolymorphicDuplicateSourceType,
-                    loc,
-                    method.Name,
-                    derivedShort));
-                continue;
-            }
-
-            // FKF802: Derived source type must be assignable from method's source parameter type
-            var conversion = compilation.ClassifyConversion(derivedSourceType, srcType);
-            bool isDerivedFromSource = derivedFqn == srcFqn
-                || conversion.IsIdentity
-                || (conversion.IsImplicit && conversion.IsReference);
-            if (!isDerivedFromSource)
-            {
-                Report(context, Diagnostic.Create(
-                    ForgeDiagnostics.PolymorphicSourceTypeMismatch,
-                    loc,
-                    method.Name,
-                    derivedShort,
-                    srcType.Name));
-                continue;
-            }
-
-            // FKF800: Find the target method by name, excluding the dispatch method itself
-            var targetMethod = candidateMethods.FirstOrDefault(m => m.Name == targetMethodName
-                && !SymbolEqualityComparer.Default.Equals(m, method)
-                && m.Parameters.Length == 1);
-            if (targetMethod == null)
-            {
-                Report(context, Diagnostic.Create(
-                    ForgeDiagnostics.PolymorphicMethodNotFound,
-                    loc,
-                    method.Name,
-                    targetMethodName));
-                continue;
-            }
-
-            // FKF801: Target method's return type must be assignable to dispatch return type
-            var targetReturnType = targetMethod.ReturnType;
-            var returnConversion = compilation.ClassifyConversion(targetReturnType, destType);
-            bool returnTypeAssignable = targetReturnType.ToDisplayString() == destFqn
-                || returnConversion.IsIdentity
-                || (returnConversion.IsImplicit && returnConversion.IsReference);
-            if (!returnTypeAssignable)
-            {
-                Report(context, Diagnostic.Create(
-                    ForgeDiagnostics.PolymorphicReturnTypeMismatch,
-                    loc,
-                    method.Name,
-                    targetMethodName,
-                    targetReturnType.ToDisplayString(),
-                    destType.Name));
-                continue;
-            }
-
-            derivedTypeOrder.Add((derivedSourceType, derivedShort));
-        }
-
-        // FKF803: Unreachable pattern detection — uses resolved symbols directly
-        for (int i = 0; i < derivedTypeOrder.Count; i++)
-        {
-            var currentType = derivedTypeOrder[i].Type;
-
-            for (int j = 0; j < i; j++)
-            {
-                var precedingType = derivedTypeOrder[j].Type;
-
-                var conv = compilation.ClassifyConversion(currentType, precedingType);
-                if (conv.IsIdentity || (conv.IsImplicit && conv.IsReference))
-                {
-                    Report(context, Diagnostic.Create(
-                        ForgeDiagnostics.PolymorphicUnreachablePattern,
-                        loc,
-                        method.Name,
-                        derivedTypeOrder[i].ShortName,
-                        derivedTypeOrder[j].ShortName));
-                    break;
-                }
-            }
-        }
-    }
-
-    private static HashSet<string> AnalyzeConstruction(
-        SymbolAnalysisContext context,
-        IMethodSymbol forgeMethod,
-        INamedTypeSymbol destType,
-        Dictionary<string, (ITypeSymbol Type, bool IsField)> sourceMembers)
-    {
-        var none = new HashSet<string>();
-
-        // FKF503: abstract class, interface, or static class cannot be constructed
-        // Note: in Roslyn, static classes have both IsAbstract=true and IsStatic=true (marked as
-        // 'abstract sealed' in IL). IsStatic is checked first for a more specific error message.
-        if (destType.IsAbstract || destType.IsStatic)
-        {
-            var loc503 = forgeMethod.Locations.FirstOrDefault();
-            if (loc503 != null)
-            {
-                string kind = destType.IsStatic ? "a static class"
-                    : destType.TypeKind == TypeKind.Interface ? "an interface"
-                    : "abstract";
-                Report(context, Diagnostic.Create(
-                    ForgeDiagnostics.DestinationTypeNotInstantiable, loc503, destType.Name, kind));
-            }
-            return none;
-        }
-
-        var publicCtors = destType.InstanceConstructors
-            .Where(c => c.DeclaredAccessibility == Accessibility.Public)
-            .ToList();
-
-        if (publicCtors.Count == 0)
-        {
-            var loc = forgeMethod.Locations.FirstOrDefault();
-            if (loc != null)
-            {
-                Report(context, Diagnostic.Create(
-                    ForgeDiagnostics.NoViableConstructor,
-                    loc,
-                    destType.Name,
-                    forgeMethod.Parameters[0].Type.Name));
-            }
-            return none;
-        }
-
-        // Parameterless constructor always works — no constructor params bound
-        var parameterlessCtor = publicCtors.FirstOrDefault(c => c.Parameters.Length == 0);
-        if (parameterlessCtor != null) return none;
-
-        // Find viable parameterized constructors
-        var viableCtors = new List<IMethodSymbol>();
-        var unsatisfiedCtors = new List<(IMethodSymbol Ctor, List<IParameterSymbol> Missing)>();
-
-        foreach (var ctor in publicCtors)
-        {
-            var missing = new List<IParameterSymbol>();
-            foreach (var param in ctor.Parameters)
-            {
-                var forgeMapName = GetForgeMapName(param);
-                var key = (forgeMapName ?? param.Name).ToLowerInvariant();
-                if (!sourceMembers.TryGetValue(key, out var srcMember) ||
-                    (srcMember.Type.ToDisplayString() != param.Type.ToDisplayString() &&
-                     !AreNullableCompatible(srcMember.Type, param.Type)))
-                {
-                    missing.Add(param);
-                }
-            }
-            if (missing.Count == 0)
-                viableCtors.Add(ctor);
-            else
-                unsatisfiedCtors.Add((ctor, missing));
-        }
-
-        if (viableCtors.Count > 1)
-        {
-            var loc = forgeMethod.Locations.FirstOrDefault();
-            if (loc != null)
-            {
-                Report(context, Diagnostic.Create(
-                    ForgeDiagnostics.ConstructorAmbiguity,
-                    loc,
-                    destType.Name));
-            }
-            return none;
-        }
-
-        if (viableCtors.Count == 1)
-        {
-            // Return the parameter names the generator will bind via this constructor
-            var bound = new HashSet<string>();
-            foreach (var param in viableCtors[0].Parameters)
-                bound.Add(param.Name.ToLowerInvariant());
-            return bound;
-        }
-
-        // No viable constructor: report FKF501 for each unsatisfied single-constructor scenario,
-        // or FKF502 if all constructors have missing parameters.
-        if (publicCtors.Count == 1)
-        {
-            var (ctor, missing) = unsatisfiedCtors[0];
-            foreach (var param in missing)
-            {
-                var loc = forgeMethod.Locations.FirstOrDefault();
-                if (loc != null)
-                {
-                    Report(context, Diagnostic.Create(
-                        ForgeDiagnostics.MissingConstructorParameter,
-                        loc,
-                        param.Name,
-                        destType.Name,
-                        forgeMethod.Parameters[0].Type.Name));
-                }
-            }
-        }
-        else
-        {
-            var loc = forgeMethod.Locations.FirstOrDefault();
-            if (loc != null)
-            {
-                Report(context, Diagnostic.Create(
-                    ForgeDiagnostics.NoViableConstructor,
-                    loc,
-                    destType.Name,
-                    forgeMethod.Parameters[0].Type.Name));
-            }
-        }
-        return none;
-    }
-
+    /// <summary>
+    /// FKF100/FKF101/FKF107/FKF110/FKF111/FKF114/FKF202/FKF300 and FKF042/FKF043, from the per-member decisions the
+    /// generator also uses (<see cref="ForgeMatching.DecideMember"/>), so the analyzer reports exactly what the
+    /// generated code does. Members a <c>[ForgeIncludes]</c> profile assigns count as mapped.
+    /// </summary>
     private static void AnalyzeMemberMatching(
         SymbolAnalysisContext context,
         IMethodSymbol forgeMethod,
         INamedTypeSymbol sourceType,
         INamedTypeSymbol destType,
-        Dictionary<string, (ITypeSymbol Type, bool IsField)> sourceMembers,
-        Dictionary<string, (ITypeSymbol Type, bool IsField)> destMembers,
-        bool allowNested,
-        bool allowFlattening,
+        Dictionary<string, CollectedMember> sourceMembers,
+        Dictionary<string, CollectedMember> destMembers,
+        ConstructorSelection construction,
         INamedTypeSymbol forgeClass,
-        HashSet<string> constructorBoundKeys,
-        bool isUpdate = false,
-        bool strictMapping = false)
+        bool strictMapping,
+        IReadOnlyList<TypeMapper> mappers)
     {
+        var options = ForgeMatching.ReadMatchOptions(forgeMethod);
         var matchedSourceKeys = new HashSet<string>();
         bool isCollectionProjection = IsCollectionType(sourceType) && IsCollectionType(destType);
         int matchedCount = 0;
         int flattenedCount = 0;
+        // Converters and nested forge methods are also looked up on [ForgeUses] classes, as the generator does
+        var forgeUsesClasses = ForgeMatching.GetForgeUsesClasses(forgeClass);
+        var constructorBoundKeys = construction.BoundKeys();
+        var sourceParamName = forgeMethod.Parameters[0].Name;
+        var loc = forgeMethod.Locations.FirstOrDefault();
+
+        // Source members the constructor reads (a [ForgeMap]-renamed parameter reads a member with another key)
+        foreach (var binding in construction.Bindings)
+            matchedSourceKeys.Add(binding.Source.Key);
+
+        // Members a [ForgeIncludes] profile assigns, and the source members those assignments read
+        var profile = ForgeMatching.CollectProfileAssignments(
+            ForgeMatching.GetForgeIncludesClasses(forgeClass), sourceType, destType, constructorBoundKeys, options.IsUpdate, context.Compilation, mappers);
+        // Destination members this method assigns itself: their own assignment wins over a profile's (FKF537), so
+        // the source member the profile assignment would read is read only if something else reads it
+        var locallyAssignedNames = new HashSet<string>(System.StringComparer.OrdinalIgnoreCase);
 
         // FKF104: validate [ForgeMap] targets exist on counterpart type
         ValidateForgeMapTargets(context, forgeMethod, sourceType, destMembers, isSourceSide: true);
         ValidateForgeMapTargets(context, forgeMethod, destType, sourceMembers, isSourceSide: false);
 
-        foreach (var destKvp in destMembers)
+        foreach (var destMember in destMembers.Values)
         {
-            var key = destKvp.Key;
-            var destMember = destKvp.Value;
+            var key = destMember.Key;
+            var decision = ForgeMatching.DecideMember(
+                destMember, sourceType, destType, sourceMembers, constructorBoundKeys, options,
+                forgeClass, forgeUsesClasses, context.Compilation, sourceParamName, mappers);
 
-            // FKF107: read-only destination member that has a matching source member
-            if (IsReadOnlyDestMember(destType, key, isUpdate, forgeClass.ContainingAssembly))
-            {
-                if (sourceMembers.ContainsKey(key))
-                {
-                    if (constructorBoundKeys.Contains(key))
-                    {
-                        // Member is handled via a constructor parameter — count it as matched
-                        matchedSourceKeys.Add(key);
-                        matchedCount++;
-                    }
-                    else
-                    {
-                        var loc107 = forgeMethod.Locations.FirstOrDefault();
-                        if (loc107 != null)
-                            Report(context, Diagnostic.Create(
-                                ForgeDiagnostics.ReadOnlyDestinationMember, loc107, destType.Name, MemberDisplayName(destType, key)));
-                    }
-                }
-                continue;
-            }
+            if (decision.ReadSourceKey != null)
+                matchedSourceKeys.Add(decision.ReadSourceKey);
+            if (decision.Kind == MemberDecisionKind.Flattened ||
+                (decision.Kind == MemberDecisionKind.Matched && decision.Pair!.Maps))
+                locallyAssignedNames.Add(destMember.Name);
 
-            if (!sourceMembers.TryGetValue(key, out var srcMember))
+            switch (decision.Kind)
             {
-                // Try flattening before reporting FKF100
-                if (allowFlattening && CanFlatten(sourceType, key, destMember.Type, forgeClass.ContainingAssembly, out var sourceNavKey))
-                {
-                    if (sourceNavKey != null)
-                        matchedSourceKeys.Add(sourceNavKey);
+                case MemberDecisionKind.ConstructorBound:
+                    matchedCount++;
+                    break;
+
+                case MemberDecisionKind.ReadOnly:
+                case MemberDecisionKind.InitOnlyInUpdate:
+                    // FKF107 (info) or FKF114 (error in strict mode): read-only destination member that has a
+                    // matching source member — the name matches but the member is never mapped
+                    if (decision.Source != null && loc != null)
+                        Report(context, Diagnostic.Create(
+                            strictMapping ? ForgeDiagnostics.StrictReadOnlyDestinationMember : ForgeDiagnostics.ReadOnlyDestinationMember,
+                            loc, destType.Name, MemberDisplayName(destType, key)));
+                    break;
+
+                case MemberDecisionKind.Flattened:
                     matchedCount++;
                     flattenedCount++;
-                    continue;
-                }
+                    break;
 
-                // FKF100 (warning) or FKF110 (error in strict mode)
-                var loc = forgeMethod.Locations.FirstOrDefault();
-                if (loc != null)
-                {
-                    var descriptor = strictMapping
-                        ? ForgeDiagnostics.StrictDestinationMemberMissing
-                        : ForgeDiagnostics.DestinationMemberMissing;
-                    Report(context, Diagnostic.Create(
-                        descriptor,
-                        loc,
-                        destType.Name,
-                        MemberDisplayName(destType, key),
-                        sourceType.Name));
-                }
-                continue;
-            }
-
-            matchedSourceKeys.Add(key);
-            matchedCount++;
-
-            if (SymbolEqualityComparer.Default.Equals(srcMember.Type, destMember.Type))
-                continue; // Exact type match — OK
-
-            // Check nullable compatibility
-            if (AreNullableCompatible(srcMember.Type, destMember.Type))
-            {
-                // Types differ only in nullability — OK, emit info/warning
-                bool isValueTypeUnwrap = IsNullableValueType(srcMember.Type) && !IsNullableValueType(destMember.Type) && destMember.Type.IsValueType;
-                var loc = forgeMethod.Locations.FirstOrDefault();
-                if (isValueTypeUnwrap && loc != null)
-                {
-                    Report(context, Diagnostic.Create(
-                        ForgeDiagnostics.NullableValueTypeMapping,
-                        loc,
-                        key,
-                        srcMember.Type.ToDisplayString(),
-                        destMember.Type.ToDisplayString()));
-                }
-                else if (loc != null)
-                {
-                    // FKF202: nullable mapping applied automatically
-                    Report(context, Diagnostic.Create(
-                        ForgeDiagnostics.NullableMappingApplied,
-                        loc,
-                        key,
-                        srcMember.Type.ToDisplayString(),
-                        destMember.Type.ToDisplayString()));
-                }
-                continue;
-            }
-
-            // Check enum-to-enum mapping
-            if (srcMember.Type.TypeKind == TypeKind.Enum && destMember.Type.TypeKind == TypeKind.Enum)
-            {
-                // Enum-to-enum is handled by the generator — no FKF200
-                continue;
-            }
-
-            // Check collection mapping
-            if (IsCollectionType(srcMember.Type) && IsCollectionType(destMember.Type))
-                continue; // Collection mapping is handled by the generator
-
-            // Check for type converter
-            if (ConverterExists(forgeClass, srcMember.Type, destMember.Type))
-                continue; // Type converter handles this
-
-            // Check for implicit conversion
-            if (TryImplicitConversion(context.Compilation, srcMember.Type, destMember.Type, out var isLossy))
-            {
-                if (isLossy)
-                {
-                    // FKF203: lossy implicit conversion
-                    var loc = forgeMethod.Locations.FirstOrDefault();
-                    if (loc != null)
+                case MemberDecisionKind.Unmatched:
+                    if (profile.AssignedDestNames.Contains(destMember.Name))
                     {
-                        Report(context, Diagnostic.Create(
-                            ForgeDiagnostics.LossyImplicitConversion,
-                            loc,
-                            key,
-                            srcMember.Type.ToDisplayString(),
-                            destMember.Type.ToDisplayString()));
+                        matchedCount++;
+                        break;
                     }
-                }
-                continue; // Implicit conversion handles this
-            }
+                    // FKF100 (warning) or FKF110 (error in strict mode)
+                    if (loc != null)
+                        Report(context, Diagnostic.Create(
+                            strictMapping ? ForgeDiagnostics.StrictDestinationMemberMissing : ForgeDiagnostics.DestinationMemberMissing,
+                            loc,
+                            destType.Name,
+                            MemberDisplayName(destType, key),
+                            sourceType.Name));
+                    break;
 
-            // Types differ: check for nested forge
-            bool nestedForgeExists = NestedForgeExists(forgeClass, srcMember.Type, destMember.Type);
+                case MemberDecisionKind.Matched:
+                    matchedCount++;
+                    // A profile assigns what this method can't map itself (the generator merges its assignment)
+                    if (!decision.Pair!.Maps && profile.AssignedDestNames.Contains(destMember.Name))
+                        break;
+                    ReportPairDiagnostics(context, loc, destType, key, decision.Source!, destMember, decision.Pair!);
+                    break;
+            }
+        }
 
-            if (nestedForgeExists && !allowNested)
-            {
-                // FKF300: nested forge available but disabled
-                var loc = forgeMethod.Locations.FirstOrDefault();
-                if (loc != null)
-                {
-                    Report(context, Diagnostic.Create(
-                        ForgeDiagnostics.NestedForgingDisabled,
-                        loc,
-                        MemberDisplayName(destType, key),
-                        srcMember.Type.Name,
-                        destMember.Type.Name));
-                }
-            }
-            else if (!nestedForgeExists)
-            {
-                // FKF200: incompatible types, no forge conversion available
-                var loc = forgeMethod.Locations.FirstOrDefault();
-                if (loc != null)
-                {
-                    Report(context, Diagnostic.Create(
-                        ForgeDiagnostics.IncompatibleMemberTypes,
-                        loc,
-                        key,
-                        srcMember.Type.ToDisplayString(),
-                        destMember.Type.ToDisplayString()));
-                }
-            }
-            // else: nested forging is allowed and available — OK
+        // Source members read by the profile assignments the generator keeps
+        foreach (var kvp in profile.ReadSourceKeyByDestName)
+        {
+            if (!locallyAssignedNames.Contains(kvp.Key))
+                matchedSourceKeys.Add(kvp.Value);
+        }
+
+        // Members only a profile maps still count towards FKF042
+        foreach (var name in profile.AssignedDestNames)
+        {
+            if (!destMembers.Values.Any(m => string.Equals(m.Name, name, System.StringComparison.OrdinalIgnoreCase)))
+                matchedCount++;
         }
 
         // FKF101 (warning) or FKF111 (error in strict mode)
         foreach (var srcKey in sourceMembers.Keys)
         {
-            var key = srcKey;
-            if (!matchedSourceKeys.Contains(key) && !destMembers.ContainsKey(key))
-            {
-                var loc = forgeMethod.Locations.FirstOrDefault();
-                if (loc != null)
-                {
-                    var descriptor = strictMapping
-                        ? ForgeDiagnostics.StrictSourceMemberUnused
-                        : ForgeDiagnostics.SourceMemberUnused;
-                    Report(context, Diagnostic.Create(
-                        descriptor,
-                        loc,
-                        sourceType.Name,
-                        MemberDisplayName(sourceType, key),
-                        destType.Name));
-                }
-            }
+            if (matchedSourceKeys.Contains(srcKey) || destMembers.ContainsKey(srcKey) || loc == null)
+                continue;
+            Report(context, Diagnostic.Create(
+                strictMapping ? ForgeDiagnostics.StrictSourceMemberUnused : ForgeDiagnostics.SourceMemberUnused,
+                loc,
+                sourceType.Name,
+                MemberDisplayName(sourceType, srcKey),
+                destType.Name));
         }
 
         // FKF042: no members were matched at all (skip for collection projection methods)
-        if (matchedCount == 0 && !isCollectionProjection)
-        {
-            var loc = forgeMethod.Locations.FirstOrDefault();
-            if (loc != null)
-                Report(context, Diagnostic.Create(
-                    ForgeDiagnostics.ZeroMembersMapped,
-                    loc,
-                    forgeMethod.Name,
-                    sourceType.Name,
-                    destType.Name));
-        }
+        if (matchedCount == 0 && !isCollectionProjection && loc != null)
+            Report(context, Diagnostic.Create(
+                ForgeDiagnostics.ZeroMembersMapped, loc, forgeMethod.Name, sourceType.Name, destType.Name));
 
         // FKF043: AllowFlattening enabled but no members were matched via flattening
-        if (allowFlattening && flattenedCount == 0 && !isCollectionProjection)
+        if (options.AllowFlattening && flattenedCount == 0 && !isCollectionProjection && loc != null)
+            Report(context, Diagnostic.Create(
+                ForgeDiagnostics.FlatteningEnabledNoMatchFound, loc, forgeMethod.Name));
+    }
+
+    /// <summary>
+    /// Analyzer-owned diagnostics for a matched member pair. Type mismatches (FKF200), nullable unwraps (FKF201)
+    /// and lossy conversions (FKF203) are generator-owned.
+    /// </summary>
+    private static void ReportPairDiagnostics(
+        SymbolAnalysisContext context, Location? loc, INamedTypeSymbol destType, string key,
+        CollectedMember source, CollectedMember destination, PairDecision pair)
+    {
+        if (loc == null) return;
+        switch (pair.Strategy)
         {
-            var loc = forgeMethod.Locations.FirstOrDefault();
-            if (loc != null)
+            case PairStrategy.Nullable when !pair.NullableUnwrap:
+                // FKF202: T → T? mapping applied automatically
                 Report(context, Diagnostic.Create(
-                    ForgeDiagnostics.FlatteningEnabledNoMatchFound,
-                    loc,
-                    forgeMethod.Name));
+                    ForgeDiagnostics.NullableMappingApplied, loc, key,
+                    source.Type.ToDisplayString(), destination.Type.ToDisplayString()));
+                break;
+
+            case PairStrategy.NestedDisabled:
+                // FKF300: a nested forge method would map the member (or its elements / values), but nested
+                // forging is off — the generator skips it
+                Report(context, Diagnostic.Create(
+                    ForgeDiagnostics.NestedForgingDisabled, loc,
+                    MemberDisplayName(destType, key),
+                    pair.ViaElement ? source.Type.ToDisplayString() : source.Type.Name,
+                    pair.ViaElement ? destination.Type.ToDisplayString() : destination.Type.Name));
+                break;
         }
     }
 
@@ -1137,7 +722,7 @@ public sealed class ForgeAnalyzer : DiagnosticAnalyzer
         SymbolAnalysisContext context,
         IMethodSymbol forgeMethod,
         INamedTypeSymbol type,
-        Dictionary<string, (ITypeSymbol Type, bool IsField)> counterpartMembers,
+        Dictionary<string, CollectedMember> counterpartMembers,
         bool isSourceSide)
     {
         for (var currentType = type; currentType != null; currentType = currentType.BaseType)
@@ -1178,7 +763,13 @@ public sealed class ForgeAnalyzer : DiagnosticAnalyzer
 
     // ─── Helpers ──────────────────────────────────────────────────────────────
 
-    private static Dictionary<string, (ITypeSymbol Type, bool IsField)> CollectMembers(
+    /// <summary>
+    /// Member map for one side of a mapping, from the shared <see cref="ForgeMatching.CollectMembers"/>
+    /// (the generator reads the same decisions). Reports the per-member diagnostics for members declared
+    /// on the type itself: FKF102, FKF103, FKF108, FKF109, FKF112 (and FKF105/FKF400, which are
+    /// generator-owned and dropped by <see cref="Report"/>).
+    /// </summary>
+    private static Dictionary<string, CollectedMember> CollectMembers(
         INamedTypeSymbol type,
         bool includeFields,
         SymbolAnalysisContext context,
@@ -1186,233 +777,70 @@ public sealed class ForgeAnalyzer : DiagnosticAnalyzer
         bool isSourceSide = true,
         IAssemblySymbol? forgeAssembly = null)
     {
-        var result = new Dictionary<string, (ITypeSymbol, bool)>();
+        var collection = ForgeMatching.CollectMembers(type, includeFields, isSourceSide, forgeAssembly);
+        var methodLoc = forgeMethod.Locations.FirstOrDefault();
 
-        for (var currentType = type; currentType != null; currentType = currentType.BaseType)
+        Location? MemberLoc(ISymbol member) => member.Locations.FirstOrDefault(l => l.IsInSource) ?? methodLoc;
+
+        void ReportAt(Location? loc, DiagnosticDescriptor descriptor, params object[] args)
         {
-            var isDeclaredType = SymbolEqualityComparer.Default.Equals(currentType, type);
+            if (loc != null)
+                Report(context, Diagnostic.Create(descriptor, loc, args));
+        }
 
-            foreach (var member in currentType.GetMembers())
+        // FKF109 is about the attributes, not the side: [ForgeIgnore] of any side plus [ForgeMap].
+        void ReportBothIgnoredAndMapped(ISymbol member, string? mapName)
+        {
+            if (mapName != null && HasIgnoreAttribute(member))
+                ReportAt(MemberLoc(member), ForgeDiagnostics.MemberBothIgnoredAndMapped, member.Name, type.Name);
+        }
+
+        void ReportForgeMap(ISymbol member, string? mapName)
+        {
+            if (mapName == null) return;
+            // FKF103: custom member mapping via [ForgeMap]
+            ReportAt(methodLoc, ForgeDiagnostics.CustomMemberMapping, member.Name, type.Name, mapName);
+            // FKF112: [ForgeMap] target is the member's own name — no-op
+            if (string.Equals(mapName, member.Name, System.StringComparison.OrdinalIgnoreCase))
+                ReportAt(MemberLoc(member), ForgeDiagnostics.ForgeMapSelfReference, member.Name, type.Name, mapName);
+        }
+
+        foreach (var skip in collection.Skipped)
+        {
+            if (!skip.IsDeclaredOnType || skip.Reason == MemberSkipReason.Inaccessible) continue;
+
+            ReportBothIgnoredAndMapped(skip.Symbol, skip.MapName);
+
+            switch (skip.Reason)
             {
-                if (member.IsStatic) continue;
-                if (!IsMemberAccessibleFromStaticContext(member, forgeAssembly)) continue;
-
-                if (member is IPropertySymbol prop)
-                {
-                    if (prop.IsIndexer) continue;
-
-                    // FKF109: member has both [ForgeIgnore] and [ForgeMap] (only for directly declared members)
-                    if (isDeclaredType && HasIgnoreAttribute(prop) && GetForgeMapName(prop) != null)
-                    {
-                        var loc = prop.Locations.FirstOrDefault(l => l.IsInSource) ?? forgeMethod.Locations.FirstOrDefault();
-                        if (loc != null)
-                            Report(context, Diagnostic.Create(
-                                ForgeDiagnostics.MemberBothIgnoredAndMapped, loc, prop.Name, type.Name));
-                    }
-
-                    if (ShouldIgnoreMember(prop, isSourceSide))
-                    {
-                        // FKF102: member excluded via [ForgeIgnore]
-                        if (isDeclaredType)
-                        {
-                            var loc102 = forgeMethod.Locations.FirstOrDefault();
-                            if (loc102 != null)
-                                Report(context, Diagnostic.Create(
-                                    ForgeDiagnostics.MemberIgnored, loc102, prop.Name, type.Name));
-                        }
-                        continue;
-                    }
-
+                case MemberSkipReason.Ignored:
+                    // FKF102: member excluded via [ForgeIgnore]
+                    ReportAt(methodLoc, ForgeDiagnostics.MemberIgnored, skip.Name, type.Name);
+                    break;
+                case MemberSkipReason.NoReadableGetter:
                     // FKF108: source member getter absent or inaccessible to generated code
-                    if (isSourceSide && !IsGetterAccessible(prop, forgeAssembly))
-                    {
-                        if (isDeclaredType)
-                        {
-                            var loc = forgeMethod.Locations.FirstOrDefault();
-                            if (loc != null)
-                                Report(context, Diagnostic.Create(
-                                    ForgeDiagnostics.WriteOnlySourceMember, loc, type.Name, prop.Name));
-                        }
-                        continue;
-                    }
-
-                    var mapName = GetForgeMapName(prop);
-
-                    // FKF103: custom member mapping via [ForgeMap]
-                    if (isDeclaredType && mapName != null)
-                    {
-                        var loc103 = forgeMethod.Locations.FirstOrDefault();
-                        if (loc103 != null)
-                            Report(context, Diagnostic.Create(
-                                ForgeDiagnostics.CustomMemberMapping, loc103, prop.Name, type.Name, mapName));
-                    }
-
-                    // FKF112: [ForgeMap] target is the member's own name — no-op
-                    if (isDeclaredType && mapName != null && string.Equals(mapName, prop.Name, System.StringComparison.OrdinalIgnoreCase))
-                    {
-                        var loc112 = prop.Locations.FirstOrDefault(l => l.IsInSource) ?? forgeMethod.Locations.FirstOrDefault();
-                        if (loc112 != null)
-                            Report(context, Diagnostic.Create(
-                                ForgeDiagnostics.ForgeMapSelfReference, loc112, prop.Name, type.Name, mapName));
-                    }
-
-                    var keyLower = (mapName ?? prop.Name).ToLowerInvariant();
-                    if (result.ContainsKey(keyLower))
-                    {
-                        if (isDeclaredType)
-                        {
-                            var loc = forgeMethod.Locations.FirstOrDefault();
-                            if (loc != null)
-                            {
-                                Report(context, Diagnostic.Create(
-                                    ForgeDiagnostics.DuplicateForgeMapTarget,
-                                    loc,
-                                    keyLower, prop.Name, type.Name));
-                            }
-                        }
-                    }
-                    else
-                    {
-                        result[keyLower] = (prop.Type, false);
-                    }
-                }
-                else if (member is IFieldSymbol field)
-                {
-                    // FKF109: field has both [ForgeIgnore] and [ForgeMap] (only for directly declared members)
-                    if (isDeclaredType && HasIgnoreAttribute(field) && GetForgeMapName(field) != null)
-                    {
-                        var loc = field.Locations.FirstOrDefault(l => l.IsInSource) ?? forgeMethod.Locations.FirstOrDefault();
-                        if (loc != null)
-                            Report(context, Diagnostic.Create(
-                                ForgeDiagnostics.MemberBothIgnoredAndMapped, loc, field.Name, type.Name));
-                    }
-
-                    if (ShouldIgnoreMember(field, isSourceSide))
-                    {
-                        // FKF102: field excluded via [ForgeIgnore]
-                        if (isDeclaredType)
-                        {
-                            var loc102 = forgeMethod.Locations.FirstOrDefault();
-                            if (loc102 != null)
-                                Report(context, Diagnostic.Create(
-                                    ForgeDiagnostics.MemberIgnored, loc102, field.Name, type.Name));
-                        }
-                        continue;
-                    }
-                    if (!includeFields)
-                    {
-                        if (isDeclaredType)
-                        {
-                            // FKF400: field ignored
-                            var loc = forgeMethod.Locations.FirstOrDefault();
-                            if (loc != null)
-                            {
-                                Report(context, Diagnostic.Create(
-                                    ForgeDiagnostics.FieldIgnored,
-                                    loc,
-                                    field.Name,
-                                    type.Name));
-                            }
-                        }
-                        continue;
-                    }
-                    var mapName = GetForgeMapName(field);
-
-                    // FKF103: custom field mapping via [ForgeMap]
-                    if (isDeclaredType && mapName != null)
-                    {
-                        var loc103 = forgeMethod.Locations.FirstOrDefault();
-                        if (loc103 != null)
-                            Report(context, Diagnostic.Create(
-                                ForgeDiagnostics.CustomMemberMapping, loc103, field.Name, type.Name, mapName));
-                    }
-
-                    // FKF112: [ForgeMap] target is the field's own name — no-op
-                    if (isDeclaredType && mapName != null && string.Equals(mapName, field.Name, System.StringComparison.OrdinalIgnoreCase))
-                    {
-                        var loc112 = field.Locations.FirstOrDefault(l => l.IsInSource) ?? forgeMethod.Locations.FirstOrDefault();
-                        if (loc112 != null)
-                            Report(context, Diagnostic.Create(
-                                ForgeDiagnostics.ForgeMapSelfReference, loc112, field.Name, type.Name, mapName));
-                    }
-
-                    var keyLower = (mapName ?? field.Name).ToLowerInvariant();
-                    if (result.ContainsKey(keyLower))
-                    {
-                        if (isDeclaredType)
-                        {
-                            var loc = forgeMethod.Locations.FirstOrDefault();
-                            if (loc != null)
-                            {
-                                Report(context, Diagnostic.Create(
-                                    ForgeDiagnostics.DuplicateForgeMapTarget,
-                                    loc,
-                                    keyLower, field.Name, type.Name));
-                            }
-                        }
-                    }
-                    else
-                    {
-                        result[keyLower] = (field.Type, true);
-                    }
-                }
+                    ReportAt(methodLoc, ForgeDiagnostics.WriteOnlySourceMember, type.Name, skip.Name);
+                    break;
+                case MemberSkipReason.FieldsExcluded:
+                    // FKF400: field ignored
+                    ReportAt(methodLoc, ForgeDiagnostics.FieldIgnored, skip.Name, type.Name);
+                    break;
+                case MemberSkipReason.DuplicateKey:
+                    ReportForgeMap(skip.Symbol, skip.MapName);
+                    // FKF105: duplicate [ForgeMap] target
+                    ReportAt(methodLoc, ForgeDiagnostics.DuplicateForgeMapTarget, skip.Key, skip.Name, type.Name);
+                    break;
             }
         }
 
-        return result;
-    }
-
-    // Generated code lives in the forge assembly but is not a subclass of the source type,
-    // so private/protected/private-protected getters (and internal getters from other assemblies)
-    // are all off-limits. Mirrors the generator's accessibility rules.
-    private static bool IsGetterAccessible(IPropertySymbol prop, IAssemblySymbol? forgeAssembly)
-        => ForgeMatching.IsReadableFromForge(prop, forgeAssembly);
-
-    private static bool IsNullableValueType(ITypeSymbol type) =>
-        type.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T;
-
-    private static bool AreNullableCompatible(ITypeSymbol srcType, ITypeSymbol destType)
-    {
-        // Case 1: Nullable<T> → T
-        if (srcType.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T &&
-            srcType is INamedTypeSymbol srcNullable &&
-            srcNullable.TypeArguments.Length == 1)
+        foreach (var member in collection.Members.Values)
         {
-            if (SymbolEqualityComparer.Default.Equals(srcNullable.TypeArguments[0], destType))
-                return true;
+            if (!member.IsDeclaredOnType) continue;
+            ReportBothIgnoredAndMapped(member.Symbol, member.MapName);
+            ReportForgeMap(member.Symbol, member.MapName);
         }
 
-        // Case 2: T → Nullable<T>
-        if (destType.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T &&
-            destType is INamedTypeSymbol destNullable &&
-            destNullable.TypeArguments.Length == 1)
-        {
-            if (SymbolEqualityComparer.Default.Equals(destNullable.TypeArguments[0], srcType))
-                return true;
-        }
-
-        // Case 3: Reference type nullability annotation difference
-        if (SymbolEqualityComparer.Default.Equals(
-                srcType.WithNullableAnnotation(NullableAnnotation.NotAnnotated),
-                destType.WithNullableAnnotation(NullableAnnotation.NotAnnotated)))
-        {
-            if (!SymbolEqualityComparer.IncludeNullability.Equals(srcType, destType))
-                return true;
-        }
-
-        return false;
-    }
-
-    private static bool ConverterExists(INamedTypeSymbol forgeClass, ITypeSymbol sourceType, ITypeSymbol destType)
-    {
-        return forgeClass.GetMembers()
-            .OfType<IMethodSymbol>()
-            .Where(m => m.IsStatic && !m.ReturnsVoid && m.Parameters.Length == 1)
-            .Any(m =>
-                m.GetAttributes().Any(a =>
-                    IsForgeAttribute(a, "FreakyKit.Forge.ForgeConverterAttribute")) &&
-                TypeIdentity(m.Parameters[0].Type) == TypeIdentity(sourceType) &&
-                TypeIdentity(m.ReturnType) == TypeIdentity(destType));
+        return collection.Members;
     }
 
     private static bool IsCollectionType(ITypeSymbol type)
@@ -1443,118 +871,11 @@ public sealed class ForgeAnalyzer : DiagnosticAnalyzer
         return false;
     }
 
-    /// <summary>
-    /// True when the generated code cannot assign the destination member: no setter, a setter that is
-    /// not accessible from the forge class (e.g. <c>private set</c>), a readonly/const field, or an
-    /// init-only setter in an update method.
-    /// </summary>
-    private static bool IsReadOnlyDestMember(INamedTypeSymbol destType, string keyLower, bool isUpdate = false, IAssemblySymbol? forgeAssembly = null)
-        => ForgeMatching.IsReadOnlyMember(destType, keyLower, forgeAssembly)
-           // Init-only: read-only for update methods, writable for create methods (via object initializer)
-           || (isUpdate && ForgeMatching.IsInitOnlyMember(destType, keyLower, forgeAssembly));
+    private static bool IsForgeMethodCandidate(IMethodSymbol method) => ForgeMatching.IsForgeMethodShape(method);
 
-    /// <summary>
-    /// Whether the generator will map this destination member via flattening — the same shared resolver
-    /// the generator uses (<see cref="ForgeMatching.ResolveFlattening"/>), so FKF100/FKF043/FKF110 agree with
-    /// the generated code (deep paths, inherited properties, [ForgeIgnore], nullable annotations).
-    /// An ambiguous or depth-exceeded member isn't mapped; the generator reports FKF530/FKF532 for it.
-    /// </summary>
-    private static bool CanFlatten(INamedTypeSymbol sourceType, string destKeyLower, ITypeSymbol destMemberType,
-        IAssemblySymbol? forgeAssembly, out string? sourceNavKey)
-    {
-        var r = ForgeMatching.ResolveFlattening(sourceType, destKeyLower, destMemberType, sourceParamName: "source", forgeAssembly);
-        // The source member the path reads through, by its lookup key ([ForgeMap] name if renamed), so
-        // FKF101 doesn't report it as unused
-        sourceNavKey = r.Resolved && r.FirstSegmentProperty != null
-            ? (GetForgeMapName(r.FirstSegmentProperty) ?? r.FirstSegmentProperty.Name).ToLowerInvariant()
-            : null;
-        return r.Resolved;
-    }
-
-    private static bool NestedForgeExists(INamedTypeSymbol forgeClass, ITypeSymbol sourceType, ITypeSymbol destType)
-    {
-        return forgeClass.GetMembers()
-            .OfType<IMethodSymbol>()
-            .Where(m => m.IsStatic && m.IsPartialDefinition)
-            .Any(m =>
-                m.Parameters.Length == 1 &&
-                TypeIdentity(m.Parameters[0].Type) == TypeIdentity(sourceType) &&
-                TypeIdentity(m.ReturnType) == TypeIdentity(destType));
-    }
-
-    private static bool TryImplicitConversion(
-        Microsoft.CodeAnalysis.Compilation compilation,
-        ITypeSymbol sourceType,
-        ITypeSymbol destType,
-        out bool isLossy)
-    {
-        isLossy = false;
-
-        // Get conversion using Roslyn's API
-        var conversion = compilation.ClassifyConversion(sourceType, destType);
-
-        // Only allow implicit conversions
-        if (!conversion.IsImplicit)
-            return false;
-
-        // Determine if the conversion is lossy
-        isLossy = IsLossyConversion(sourceType, destType);
-
-        return true;
-    }
-
-    private static bool IsLossyConversion(ITypeSymbol sourceType, ITypeSymbol destType)
-    {
-        var srcName = sourceType.ToDisplayString();
-        var destName = destType.ToDisplayString();
-
-        // float→double is considered lossy (precision consideration)
-        if (srcName == "float" && destName == "double")
-            return true;
-
-        // int/uint→float is lossy (24-bit mantissa limits precision)
-        if ((srcName == "int" || srcName == "uint") && destName == "float")
-            return true;
-
-        // long/ulong→float/double is lossy (precision loss)
-        if ((srcName == "long" || srcName == "ulong") && (destName == "float" || destName == "double"))
-            return true;
-
-        return false;
-    }
-
-    private static bool IsForgeMethodCandidate(IMethodSymbol method)
-    {
-        if (!method.IsStatic || !method.IsPartialDefinition || method.TypeParameters.Length != 0)
-            return false;
-
-        // Create shape: non-void return, 1 parameter
-        if (!method.ReturnsVoid && method.Parameters.Length == 1)
-            return true;
-
-        // Update shape: void return, 2 parameters
-        if (method.ReturnsVoid && method.Parameters.Length == 2)
-            return true;
-
-        return false;
-    }
-
-    private static bool HasImplementationBody(IMethodSymbol method, System.Threading.CancellationToken ct)
-    {
-        // Check the method's own syntax for a body (declaration side never has one by definition).
-        // Implementation parts provided by the source generator are NOT user bodies and must not
-        // trigger FKF020; orphan user implementations are caught by the separate scan above.
-        foreach (var syntaxRef in method.DeclaringSyntaxReferences)
-        {
-            var syntax = syntaxRef.GetSyntax(ct);
-            if (syntax is MethodDeclarationSyntax mds)
-            {
-                if (mds.Body != null || mds.ExpressionBody != null)
-                    return true;
-            }
-        }
-        return false;
-    }
+    /// <summary>Void <c>OnBefore*</c>/<c>OnAfter*</c> methods are hooks the forge methods call, not forge methods.</summary>
+    private static bool IsHookName(IMethodSymbol method)
+        => method.ReturnsVoid && (method.Name.StartsWith("OnBefore") || method.Name.StartsWith("OnAfter"));
 
     private static bool IsPartialClass(INamedTypeSymbol type, System.Threading.CancellationToken ct)
     {
@@ -1590,12 +911,6 @@ public sealed class ForgeAnalyzer : DiagnosticAnalyzer
         return key;
     }
 
-    /// <summary>Type key for matching (ignores nullable reference annotations), shared with the generator.</summary>
-    private static string TypeIdentity(ITypeSymbol type) => ForgeMatching.TypeIdentity(type);
-
-    private static bool IsMemberAccessibleFromStaticContext(ISymbol member, IAssemblySymbol? forgeAssembly)
-        => ForgeMatching.IsAccessibleFromForge(member, forgeAssembly);
-
     private static bool IsForgeAttribute(AttributeData a, string fqn)
         => a.AttributeClass?.ToDisplayString() == fqn;
 
@@ -1619,8 +934,6 @@ public sealed class ForgeAnalyzer : DiagnosticAnalyzer
     private static bool HasIgnoreAttribute(ISymbol member)
         => member.GetAttributes().Any(a =>
             IsForgeAttribute(a, "FreakyKit.Forge.ForgeIgnoreAttribute"));
-
-    private static bool ShouldIgnoreMember(ISymbol member, bool isSourceSide) => ForgeMatching.IsIgnored(member, isSourceSide);
 
     private static string? GetForgeMapName(ISymbol member) => ForgeMatching.GetForgeMapName(member);
 

@@ -21,11 +21,13 @@ namespace FreakyKit.Forge.Diagnostics;
 ///   FKF500–532: P2/P3 feature diagnostics (Flattening FKF530-532, Conditional Mapping FKF510-512, Cross-Class Forge FKF520-523, Orphaned Attributes FKF524-528)
 ///   FKF533–543: Mapping profiles / inheritance ([ForgeIncludes] validation and merge info)
 ///   FKF544:     Flattening type mismatch
-///   FKF545–599: RESERVED for future P2/P3 feature diagnostics
+///   FKF545–546: Generic forge methods (unsupported generic shape, unused mapper)
+///   FKF547:     Included generic profile assignment needs a mapper
+///   FKF548–599: RESERVED for future P2/P3 feature diagnostics
 ///   FKF600–699: RESERVED for performance warnings (deep nesting, expression complexity, etc.)
 ///   FKF800–899: Polymorphic mapping diagnostics (dispatch validation, type compatibility, pattern reachability)
 ///
-/// When adding new features (P2/P3), allocate diagnostic IDs from the remaining FKF545–599 range.
+/// When adding new features (P2/P3), allocate diagnostic IDs from the remaining FKF548–599 range.
 /// When adding performance diagnostics, allocate from FKF600–699.
 /// When adding polymorphic mapping diagnostics, allocate from FKF800–899.
 /// This prevents ID collisions across versions and enables predictable diagnostic management.
@@ -156,7 +158,20 @@ public static class ForgeDiagnostics
         category: Category_MethodShape,
         defaultSeverity: DiagnosticSeverity.Warning,
         isEnabledByDefault: true,
-        description: "Forge methods must be static, partial, bodyless, non-generic, and either a create shape (one parameter, non-void return) or an update shape (two parameters, void return). A method marked [ForgeMethod] that does not meet these requirements is skipped by the generator.");
+        description: "Forge methods must be static, partial, bodyless, and either a create shape (one parameter, non-void return), an update shape (two parameters, void return), or a generic create shape (type parameters, non-void return, the source followed by Func<TIn, TOut> mapper parameters). A method marked [ForgeMethod] that does not meet these requirements is skipped by the generator.");
+
+    /// <summary>
+    /// FKF022 (Info): A forge-shaped partial declaration has a hand-written implementation part, so the
+    /// generator leaves it alone.
+    /// </summary>
+    public static readonly DiagnosticDescriptor ForgeMethodImplementedByHand = new(
+        id: "FKF022",
+        title: "Forge-shaped method implemented by hand",
+        messageFormat: "Method '{0}' has a hand-written implementation, so Forge does not generate it. Remove the implementation to have it generated.",
+        category: Category_MethodShape,
+        defaultSeverity: DiagnosticSeverity.Info,
+        isEnabledByDefault: true,
+        description: "In implicit mode every static partial method with a forge shape is a forge method. One that already has an implementation part is skipped: it isn't generated, gets no extension method forwarder and isn't inherited through [ForgeIncludes]. It can still be called as a nested forge method.");
 
     /// <summary>
     /// FKF030 (Error): Two or more forge methods in the same class share the same name (overloading).
@@ -420,6 +435,19 @@ public static class ForgeDiagnostics
         description: "The generated mapping code runs in a static forge class, so it can only use public members and internal members from the same assembly. A private, protected, or other-assembly internal member is skipped even when the other side has a member with the same name. Make the member public or internal, or map it through a constructor parameter.");
 
     // ─── Strict Mapping (Drift Detection) ──────────────────────────────────────
+
+    /// <summary>
+    /// FKF114 (Error): Strict mode — a destination member matches a source member by name but the generated code
+    /// can't assign it. Emitted instead of FKF107 when StrictMapping = true.
+    /// </summary>
+    public static readonly DiagnosticDescriptor StrictReadOnlyDestinationMember = new(
+        id: "FKF114",
+        title: "Strict: read-only destination member",
+        messageFormat: "Destination member '{0}.{1}' matches a source member but is read-only to the generated code, so it is never mapped. StrictMapping is enabled — every name match must be mapped; add a public or internal setter, or exclude it with [ForgeIgnore].",
+        category: Category_MemberMatching,
+        defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true,
+        description: "StrictMapping is enabled on this forge method. A destination member with a matching source member that the generated code can't write (no setter, an inaccessible setter such as private set, a readonly field, or an init-only member in an update method) would silently keep its value. Make it settable, set it through a constructor parameter, or exclude it with [ForgeIgnore].");
 
     /// <summary>
     /// FKF110 (Error): Strict mode — a destination member has no matching source member.
@@ -785,7 +813,7 @@ public static class ForgeDiagnostics
     public static readonly DiagnosticDescriptor ExpressionIgnoresHooks = new(
         id: "FKF505",
         title: "Hooks ignored in generated expression",
-        messageFormat: "Forge method '{0}' has GenerateExpression = true but defines a before/after hook; the hook will be invoked from the imperative method but not from the generated expression property.",
+        messageFormat: "Forge method '{0}' has GenerateExpression = true but defines a before/after hook; the hook will be invoked from the imperative method but not from the generated expression property",
         category: Category_MethodShape,
         defaultSeverity: DiagnosticSeverity.Warning,
         isEnabledByDefault: true,
@@ -1069,6 +1097,30 @@ public static class ForgeDiagnostics
         description: "Flattening only maps a nested source property when its type exactly matches the destination member's type. Change one of the types, add a [ForgeMap] with a compatible source, or map the member in an after-hook.");
 
     /// <summary>
+    /// FKF545 (Error): A generic forge method uses a feature generic methods don't support.
+    /// </summary>
+    public static readonly DiagnosticDescriptor GenericForgeMethodUnsupported = new(
+        id: "FKF545",
+        title: "Unsupported generic forge method",
+        messageFormat: "Generic forge method '{0}' {1}",
+        category: Category_MethodShape,
+        defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true,
+        description: "Generic forge methods map an object, collection or dictionary whose types mention the method's type parameters. They can't generate an expression property (an Expression<Func<,>> property can't be generic), can't be polymorphic dispatch methods, and can't convert between a dictionary and an object. Declare a closed (non-generic) forge method for those.");
+
+    /// <summary>
+    /// FKF546 (Warning): A mapper parameter of a generic forge method is never called.
+    /// </summary>
+    public static readonly DiagnosticDescriptor MapperParameterUnused = new(
+        id: "FKF546",
+        title: "Mapper parameter is not used",
+        messageFormat: "Mapper parameter '{0}' of forge method '{1}' is never called: no member, collection element, dictionary value or constructor parameter maps '{2}' to '{3}'",
+        category: Category_MethodShape,
+        defaultSeverity: DiagnosticSeverity.Warning,
+        isEnabledByDefault: true,
+        description: "A generic forge method calls a mapper parameter for every source value whose type the mapper converts to the matching destination type. When nothing needs it, the parameter is dead: callers still have to pass it. Remove it, or check that the source and destination members that should use it have the same name and the mapper's types.");
+
+    /// <summary>
     /// FKF700 (Error): Dictionary key type is not string.
     /// </summary>
     public static readonly DiagnosticDescriptor DictionaryKeyTypeNotString = new(
@@ -1257,6 +1309,19 @@ public static class ForgeDiagnostics
         isEnabledByDefault: true,
         description: "A profile method is type-compatible with this forge method, but it has errors of its own and produced no mapping. None of its assignments are inherited until those errors are fixed.");
 
+    /// <summary>
+    /// FKF547 (Warning): An assignment of a generic [ForgeIncludes] profile method calls one of the profile's
+    /// mapper parameters, and the consuming forge method has no mapper with the same types to call instead.
+    /// </summary>
+    public static readonly DiagnosticDescriptor IncludesProfileMapperMissing = new(
+        id: "FKF547",
+        title: "Included profile assignment needs a mapper",
+        messageFormat: "Member '{0}' from '{1}' in included profile '{2}' was not inherited: it calls mapper '{3}' from '{4}' to '{5}', and forge method '{6}' has no mapper with those types",
+        category: Category_Includes,
+        defaultSeverity: DiagnosticSeverity.Warning,
+        isEnabledByDefault: true,
+        description: "A generic profile method maps some members with its Func<TIn, TOut> mapper parameters. An inherited assignment calls the consuming forge method's mapper with the same source and destination types in their place. When the consuming method has none, the assignment is not inherited. Add a mapper parameter with those types to the consuming method, or map the member there yourself.");
+
     // ─── Polymorphic Mapping ────────────────────────────────────────────────
 
     /// <summary>
@@ -1265,7 +1330,7 @@ public static class ForgeDiagnostics
     public static readonly DiagnosticDescriptor PolymorphicMethodNotFound = new(
         id: "FKF800",
         title: "Polymorphic mapping method not found",
-        messageFormat: "[ForgePolymorphic] on '{0}': method '{1}' not found in forge class or included [ForgeUses] classes.",
+        messageFormat: "[ForgePolymorphic] on '{0}': method '{1}' not found in forge class or included [ForgeUses] classes",
         category: Category_Polymorphic,
         defaultSeverity: DiagnosticSeverity.Error,
         isEnabledByDefault: true,
@@ -1277,7 +1342,7 @@ public static class ForgeDiagnostics
     public static readonly DiagnosticDescriptor PolymorphicReturnTypeMismatch = new(
         id: "FKF801",
         title: "Polymorphic mapping return type mismatch",
-        messageFormat: "[ForgePolymorphic] on '{0}': method '{1}' returns '{2}', which is not assignable to dispatch return type '{3}'.",
+        messageFormat: "[ForgePolymorphic] on '{0}': method '{1}' returns '{2}', which is not assignable to dispatch return type '{3}'",
         category: Category_Polymorphic,
         defaultSeverity: DiagnosticSeverity.Error,
         isEnabledByDefault: true,
@@ -1289,7 +1354,7 @@ public static class ForgeDiagnostics
     public static readonly DiagnosticDescriptor PolymorphicSourceTypeMismatch = new(
         id: "FKF802",
         title: "Polymorphic mapping source type mismatch",
-        messageFormat: "[ForgePolymorphic] on '{0}': derived source type '{1}' is not assignable to the dispatch method's source parameter type '{2}'.",
+        messageFormat: "[ForgePolymorphic] on '{0}': derived source type '{1}' is not assignable to the dispatch method's source parameter type '{2}'",
         category: Category_Polymorphic,
         defaultSeverity: DiagnosticSeverity.Error,
         isEnabledByDefault: true,
@@ -1301,7 +1366,7 @@ public static class ForgeDiagnostics
     public static readonly DiagnosticDescriptor PolymorphicUnreachablePattern = new(
         id: "FKF803",
         title: "Unreachable polymorphic pattern",
-        messageFormat: "[ForgePolymorphic] on '{0}': pattern for '{1}' is unreachable because '{2}' (a base type) appears earlier in the switch.",
+        messageFormat: "[ForgePolymorphic] on '{0}': pattern for '{1}' is unreachable because '{2}' (a base type) appears earlier in the switch",
         category: Category_Polymorphic,
         defaultSeverity: DiagnosticSeverity.Error,
         isEnabledByDefault: true,
@@ -1313,7 +1378,7 @@ public static class ForgeDiagnostics
     public static readonly DiagnosticDescriptor PolymorphicIncompatibleOptions = new(
         id: "FKF804",
         title: "Incompatible options on polymorphic dispatch method",
-        messageFormat: "[ForgePolymorphic] on '{0}': [ForgeMethod] option '{1}' has no effect on polymorphic dispatch methods and must not be set.",
+        messageFormat: "[ForgePolymorphic] on '{0}': [ForgeMethod] option '{1}' has no effect on polymorphic dispatch methods and must not be set",
         category: Category_Polymorphic,
         defaultSeverity: DiagnosticSeverity.Error,
         isEnabledByDefault: true,
@@ -1337,7 +1402,7 @@ public static class ForgeDiagnostics
     public static readonly DiagnosticDescriptor PolymorphicDuplicateSourceType = new(
         id: "FKF806",
         title: "Duplicate polymorphic source type",
-        messageFormat: "[ForgePolymorphic] on '{0}': derived source type '{1}' is specified more than once.",
+        messageFormat: "[ForgePolymorphic] on '{0}': derived source type '{1}' is specified more than once",
         category: Category_Polymorphic,
         defaultSeverity: DiagnosticSeverity.Error,
         isEnabledByDefault: true,

@@ -6,13 +6,22 @@ The Forge analyzer (`FreakyKit.Forge.Analyzers`) is a Roslyn diagnostic analyzer
 
 Every diagnostic has exactly one owner, so you never see the same message twice. The analyzer evaluates the conditions below, but diagnostics marked **†** are *reported by the source generator* — the generator must detect them anyway to decide whether to generate, so it owns them:
 
-FKF030, FKF040, FKF041, FKF105, FKF200, FKF201, FKF203, FKF400, FKF401, FKF500, FKF501, FKF502, FKF800–FKF806.
+FKF030, FKF040, FKF041, FKF105, FKF200, FKF201, FKF203, FKF400, FKF401, FKF500, FKF501, FKF502, FKF503, FKF800–FKF806.
 
 The list lives in `ForgeAnalyzer.GeneratorOwnedIds`. The analyzer test base runs the generator alongside the analyzer on every test source and fails if any diagnostic ID comes from both. Both ship together — installing `FreakyKit.Forge.Generator` brings the analyzer — so every diagnostic reaches you either way.
 
 ## Shared matching rules
 
-Rules that decide whether or how a member maps are implemented once in `src/Shared/ForgeMatching.cs`, a source file compiled into both the analyzer and the generator. Today that covers flattening (path resolution, inherited properties, getter accessibility, `[ForgeIgnore]` on the source side, nullable-annotation-insensitive type comparison), member accessibility from the forge assembly (including `[InternalsVisibleTo]`), `[ForgeMap]` names, and read-only/init-only detection of destination members (base types included, most-derived declaration wins). So the analyzer's FKF100/FKF043/FKF110 decisions about flattened members, and its FKF107/FKF108 decisions about accessors, match what the generator produced. Other matching steps (the member-collection loop, nested-forge and converter lookup, constructor selection) still have separate implementations; moving them is tracked as #25 in the plan.
+Every rule that decides whether or how a member maps is implemented once in `src/Shared/ForgeMatching.cs`, a source file compiled into both the analyzer and the generator:
+
+- **Method shape** (`IsForgeMethodShape`, `GetSignatureShapeViolation`, `GetMappers`): which declarations are forge methods — create, update, and generic create/update with `Func<TIn, TOut>` mapper parameters.
+- **Member collection** (`CollectMembers`): which members each side has, by lookup key (`[ForgeMap]` name or member name), and why the rest were left out (inaccessible, `[ForgeIgnore]`, no readable getter, fields excluded, duplicate key). Destination properties with a setter the generated code can't call (`private set`) are collected and decided as read-only.
+- **Converter and nested forge lookup** (`FindConverter`, `FindNestedForge`): the forge class first, then `[ForgeUses]` classes, accessibility included.
+- **Constructor selection** (`SelectConstructor`): which constructor the generated code calls and which members it sets (a parameter sets the member with its name, even one `[ForgeMap]` gives another key). Matching assumes the selected constructor sets that same-named member itself: it doesn't inspect the constructor body, so the generated code assigns the member nowhere else, even when the constructor leaves it unchanged.
+- **The per-member decision** (`DecideMember`, `ClassifyPair`): constructor-bound, read-only, init-only in an update, matched (same type, nullable, generic-method mapper, enum, enum ↔ string, dictionary, collection, converter, implicit conversion, nested forge, nested forging disabled, incompatible), flattened, or unmatched.
+- **`[ForgeIncludes]` profiles** (`FindCompatibleProfileMethods`, `TryConstructProfileMethod`, `CollectProfileAssignments`): which profile methods apply (a generic one constructed with type arguments inferred from the consuming types), the members they assign, and the source members they read. A member that needs a profile mapper the consuming method has no counterpart for isn't assigned (FKF547).
+
+The generator turns these decisions into code and generator-owned diagnostics; the analyzer turns the same decisions into FKF100/FKF101/FKF107/FKF110/FKF111/FKF114/FKF202/FKF300. A diagnostic therefore never contradicts the generated code: a member a profile assigns isn't reported as unmapped, a source member only a constructor parameter or a kept profile assignment reads isn't reported as unused (one the consuming method's own assignment replaces doesn't count), a projection between two collections or dictionaries reports nothing about the collection types' own members, and a member skipped because nested forging is off is reported as FKF300 whether the nested forge method is needed for the member itself or for its collection elements / dictionary values.
 
 ## What It Checks
 
@@ -31,7 +40,8 @@ The analyzer validates every `[Forge]`-decorated static partial class and its fo
 |-------|-----------|
 | Method has forge shape but no `[ForgeMethod]` in explicit mode | FKF002 (Warning) |
 | Private forge method without `ShouldIncludePrivate` | FKF010 (Warning) |
-| Method has an implementation body | FKF020 (Error) |
+| Method has an implementation body, or a `[ForgeMethod]` declaration has a hand-written implementation part | FKF020 (Error) |
+| Forge-shaped method (implicit mode, no `[ForgeMethod]`) has a hand-written implementation part, so it isn't generated | FKF022 (Info) |
 | Duplicate forge method names (overloading) | FKF030† (Error) |
 | Update method shape detected | FKF040† (Info) |
 | Update destination has no settable members | FKF041† (Error) |
@@ -74,7 +84,7 @@ The analyzer validates every `[Forge]`-decorated static partial class and its fo
 | Multiple equally viable constructors | FKF500† (Error) |
 | Constructor parameter can't be satisfied | FKF501† (Error) |
 | No viable constructor | FKF502† (Error) |
-| Destination type is abstract, an interface, or a static class | FKF503 (Error) |
+| Destination type is abstract, an interface, or a static class | FKF503† (Error) |
 
 ## Type Mismatch Resolution
 
@@ -98,6 +108,10 @@ The analyzer is configured with `GeneratedCodeAnalysisFlags.None`, meaning it do
 The analyzer detects a specific edge case: a user writes a partial method with a body that looks like a forge method but has no corresponding bodyless declaration. This is detected via syntax analysis (checking for the `partial` keyword modifier combined with a block or expression body) and reports `FKF020`.
 
 Methods originating from generated files (`*.g.cs`) are excluded from this check.
+
+## Hand-Written Implementations
+
+A forge-shaped declaration that *does* have an implementation part you wrote (`ForgeMatching.GetHandWrittenImplementation`; implementations in `*.g.cs` files, such as the generator's own output, don't count) is never generated — the generator skips it, so there's no second body (CS0757). The analyzer explains why: FKF020 on the body when the declaration has `[ForgeMethod]`, FKF022 (Info) otherwise in implicit mode. Hooks and explicit-mode methods without `[ForgeMethod]` get neither. Hand-written methods are not analyzed for member diagnostics (FKF100, FKF101, …) and are left out of overload detection.
 
 ## Concurrent Execution
 

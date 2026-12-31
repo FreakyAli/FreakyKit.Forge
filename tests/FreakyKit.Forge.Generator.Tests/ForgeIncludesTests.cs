@@ -1085,11 +1085,8 @@ public sealed class ForgeIncludesTests : GeneratorTestBase
     [Fact]
     public void ForgeIncludes_ProfileWithConditionMethod_NoErrors()
     {
-        // Profile class has a condition method on a member.
-        // When inherited, the condition method name is qualified with the profile class FQN
-        // so it resolves in the consuming class. With C# inheritance the local member
-        // discovery shadows the inherited one, but the qualification logic is exercised
-        // for any non-shadowed members.
+        // Profile class has a condition method for a member of the base DTO. The consuming class's
+        // local mapping of the inherited member resolves the condition on the included profile class.
         const string source = """
             using FreakyKit.Forge;
             namespace TestNs
@@ -1133,14 +1130,16 @@ public sealed class ForgeIncludesTests : GeneratorTestBase
         Assert.NotNull(baseOutput);
         Assert.Contains("ShouldMapStatus", baseOutput);
 
-        // PersonForges should compile without errors (condition is shadowed by local discovery
-        // but qualification logic handles non-shadowed cases)
+        // PersonForges maps Status locally (PersonDto inherits it). The inherited condition still applies:
+        // ShouldMapStatus is found on the included profile class and called by its qualified name, and its
+        // BaseEntity parameter accepts the derived Person source.
         var personOutput = result.RunResult.GeneratedTrees
             .Where(t => t.FilePath.EndsWith("TestNs_PersonForges.Forge.g.cs"))
             .Select(t => t.GetText().ToString())
             .FirstOrDefault();
         Assert.NotNull(personOutput);
         Assert.Contains("__result.Name = source.Name", personOutput);
+        Assert.Contains("if (global::TestNs.BaseForges.ShouldMapStatus(source))", personOutput);
     }
 
 
@@ -1177,8 +1176,9 @@ public sealed class ForgeIncludesTests : GeneratorTestBase
 
         var result = RunGenerator(source);
 
-        // The profile's own error is still reported
-        Assert.Contains(result.Diagnostics, d => d.Id == "FKF502");
+        // The profile's own error is still reported (abstract destination)
+        Assert.Contains(result.Diagnostics, d => d.Id == "FKF503");
+        Assert.DoesNotContain(result.Diagnostics, d => d.Id == "FKF502");
 
         var diag = Assert.Single(result.Diagnostics, d => d.Id == "FKF543");
         Assert.Equal(Microsoft.CodeAnalysis.DiagnosticSeverity.Warning, diag.Severity);

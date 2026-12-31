@@ -28,7 +28,7 @@ We are committed to providing a welcoming and inclusive environment. Please be r
 
 ### Prerequisites
 
-- .NET 9.0 SDK (pinned via `global.json`; 9.0.100 or later feature band)
+- .NET 10 SDK or later (`dotnet test` runs on Microsoft.Testing.Platform, opted in via `global.json`)
 - C# knowledge (this is a Roslyn toolchain project)
 - Familiarity with source generators and analyzers is helpful but not required
 
@@ -162,8 +162,17 @@ dotnet test --project tests/FreakyKit.Forge.Integration.Tests
 ### Run a Specific Test
 
 ```bash
-dotnet test --filter "FullyQualifiedName~TestName"
+dotnet test --filter-method "*TestName*"      # by method name (wildcards allowed)
+dotnet test --filter-class "*ForgeIncludesTests"  # by class
 ```
+
+### Collect Coverage
+
+```bash
+dotnet test --coverlet --coverlet-output-format cobertura --coverlet-include "[FreakyKit.Forge*]*" --results-directory TestResults
+```
+
+Writes one `coverage.cobertura.*.xml` per test project to `TestResults/`. Keep `--coverlet-include`: an `--coverlet-exclude` filter turns off coverlet's automatic exclusions, so it instruments xunit itself and the test hosts crash. CI uploads these files to Codecov.
 
 ### Test Projects
 

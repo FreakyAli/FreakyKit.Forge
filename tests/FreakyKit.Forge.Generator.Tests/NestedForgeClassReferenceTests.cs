@@ -152,7 +152,7 @@ public sealed class NestedForgeClassReferenceTests : GeneratorTestBase
 
         var result = RunGenerator(source);
         AssertNoErrors(result);
-        Assert.Contains("ZipToString(source.Zip)", AssertGeneratedFiles(result, 2));
+        Assert.Contains("ZipToString(source.Zip)", AssertSingleGeneratedFile(result));
     }
 
     [Fact]
@@ -190,7 +190,7 @@ public sealed class NestedForgeClassReferenceTests : GeneratorTestBase
         var result = RunGenerator(source);
         AssertNoErrors(result);
         Assert.DoesNotContain(result.Diagnostics, d => d.Id == "FKF510");
-        Assert.Contains("Conditions.IsPositive(source)", AssertGeneratedFiles(result, 2));
+        Assert.Contains("Conditions.IsPositive(source)", AssertSingleGeneratedFile(result));
     }
 
     [Fact]

@@ -820,4 +820,66 @@ public sealed class PatternRuntimeTests : RuntimeScenarioTestBase
             """);
         Assert.Equal("7|True|Neo|ops", result);
     }
+
+    // 23. Generic wrappers
+    [Fact]
+    public void Pattern23_GenericWrappers()
+    {
+        var result = RunScenario("""
+            using System;
+            using System.Collections.Generic;
+            using System.Linq;
+            using FreakyKit.Forge;
+            namespace S
+            {
+                public class Person { public string Name { get; set; } = ""; }
+                public class PersonDto { public string Name { get; set; } = ""; }
+                public class Order { public int Id { get; set; } }
+                public class OrderDto { public int Id { get; set; } }
+                public class ApiResponse<T>
+                {
+                    public int Status { get; set; }
+                    public T? Data { get; set; }
+                    public List<T> Items { get; set; } = new();
+                }
+                public record Result<T>(bool Ok, T Value);
+
+                [Forge] public static partial class PersonForges { public static partial PersonDto ToDto(Person source); }
+                [Forge] public static partial class OrderForges { public static partial OrderDto ToDto(Order source); }
+
+                [Forge]
+                public static partial class Wrappers
+                {
+                    public static partial ApiResponse<TOut> ToResponse<TIn, TOut>(ApiResponse<TIn> source, Func<TIn, TOut> map);
+                    public static partial Result<TOut> ToResult<TIn, TOut>(Result<TIn> source, Func<TIn, TOut> map);
+                }
+
+                public static partial class Wrappers
+                {
+                    public static partial void Apply<TIn, TOut>(ApiResponse<TIn> source, ApiResponse<TOut> dest, Func<TIn, TOut> map);
+                }
+
+                public static class Scenario
+                {
+                    public static string Run()
+                    {
+                        var personResponse = new ApiResponse<Person> { Status = 200, Data = new Person { Name = "Ann" }, Items = { new Person { Name = "Bo" } } };
+                        var orderResponse = new ApiResponse<Order> { Status = 404 };
+                        var personResult = new Result<Person>(true, new Person { Name = "Cy" });
+
+                        ApiResponse<PersonDto> people = Wrappers.ToResponse(personResponse, PersonForges.ToDto);
+                        ApiResponse<OrderDto> orders = orderResponse.ToResponse(OrderForges.ToDto);
+                        ApiResponse<string> names = personResponse.ToResponse(p => p.Name);
+                        Result<PersonDto> result = Wrappers.ToResult(personResult, PersonForges.ToDto);
+
+                        var existingDtoResponse = new ApiResponse<PersonDto>();
+                        personResponse.Apply(existingDtoResponse, PersonForges.ToDto);
+
+                        return $"{people.Status}|{people.Data!.Name}|{people.Items[0].Name}|{orders.Status}|{orders.Data == null}|{names.Data}|{result.Ok}|{result.Value.Name}|{existingDtoResponse.Status}|{existingDtoResponse.Data!.Name}";
+                    }
+                }
+            }
+            """);
+        Assert.Equal("200|Ann|Bo|404|True|Ann|True|Cy|200|Ann", result);
+    }
 }

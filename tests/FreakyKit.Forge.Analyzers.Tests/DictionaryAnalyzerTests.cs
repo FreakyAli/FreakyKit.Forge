@@ -83,10 +83,10 @@ public sealed class DictionaryAnalyzerTests : AnalyzerTestBase
     }
 
     [Fact]
-    public void FKF200_DictMember_DifferentValueTypes_NoNestedForging_GeneratorReportsFKF200()
+    public void FKF300_DictMember_ValueNeedsNestedForge_NestedForgingDisabled()
     {
-        // Without AllowNestedForging the Order → OrderDto values can't be converted. The analyzer leaves
-        // dict-to-dict members to the generator, which reports FKF200 (once — the analyzer doesn't).
+        // Only the nested forge method MapOrder could convert the Order → OrderDto values, and nested forging is
+        // off: same as a plain member — FKF300 and the member is skipped, not FKF200.
         const string source = """
             using FreakyKit.Forge;
             using System.Collections.Generic;
@@ -104,7 +104,8 @@ public sealed class DictionaryAnalyzerTests : AnalyzerTestBase
                 }
             }
             """;
-        AssertToolchainContainsDiagnostic(source, "FKF200");
+        AssertToolchainContainsDiagnostic(source, "FKF300");
+        AssertToolchainNotContainsDiagnostic(source, "FKF200");
     }
 
     [Fact]

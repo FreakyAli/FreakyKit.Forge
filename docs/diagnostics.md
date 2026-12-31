@@ -1,6 +1,6 @@
 # Diagnostics Reference
 
-Forge emits 105 diagnostics across 9 categories. Error-severity diagnostics block source generation entirely for the affected forge class — no partial output is emitted.
+Forge emits 110 diagnostics across 9 categories. Error-severity diagnostics block source generation entirely for the affected forge class — no partial output is emitted.
 
 **Quick terminology:** In diagnostic messages, **source** = the type you map FROM (the method parameter), **destination** = the type you map TO (the return type). A "source member" is a property on the input type; a "destination member" is a property on the output type.
 
@@ -142,6 +142,36 @@ public static partial PersonDto ToDto(Person source)
 public static partial PersonDto ToDto(Person source);
 ```
 
+Also reported (on the body) when a `[ForgeMethod]` declaration has a separate hand-written implementation part: the attribute asks Forge to generate the method, the implementation says you wrote it. The generator doesn't add a second body, so there's no CS0757 — remove either the attribute or the implementation. Without `[ForgeMethod]`, a hand-written implementation is FKF022 (Info) instead.
+
+```csharp
+[ForgeMethod] public static partial PersonDto ToDto(Person source);
+public static partial PersonDto ToDto(Person source) => new() { Name = source.Name };   // FKF020
+```
+
+### FKF022 — Forge-shaped method implemented by hand
+
+| | |
+|--|--|
+| **Severity** | Info |
+| **Category** | FreakyKit.Forge.MethodShape |
+| **Message** | Method '{0}' has a hand-written implementation, so Forge does not generate it. Remove the implementation to have it generated. |
+
+In implicit mode every static partial method with a forge shape is a forge method. One that already has an implementation part you wrote is left alone: it isn't generated (no CS0757 from a second body), gets no extension method forwarder, isn't inherited through `[ForgeIncludes]` and doesn't count as an overload of a generated method (FKF030). Generated methods can still call it as a nested forge method; an expression property can't inline it (FKF506).
+
+Not reported for hooks (`void OnBefore*`/`OnAfter*`, which you always implement), nor in explicit mode, where only `[ForgeMethod]` methods are generated.
+
+```csharp
+[Forge]
+public static partial class Mappers
+{
+    public static partial PersonDto ToDto(Person source);                  // generated
+
+    public static partial AddressDto ToAddress(Address source);            // FKF022 — written by hand
+    public static partial AddressDto ToAddress(Address source) => new() { City = source.City.Trim() };
+}
+```
+
 ### FKF021 — ForgeMethod has invalid shape
 
 | | |
@@ -150,7 +180,7 @@ public static partial PersonDto ToDto(Person source);
 | **Category** | FreakyKit.Forge.MethodShape |
 | **Message** | Method '{0}' has [ForgeMethod] but {1}. No implementation will be generated. |
 
-Emitted by the generator when a method is explicitly marked `[ForgeMethod]` but cannot be a forge method, so it is skipped. The message says why: the method is not static, not declared `partial`, is generic, or has the wrong parameter count for its return type. Create methods take exactly one parameter and return a value; update methods take two parameters (source, destination) and return `void`. A `partial` method with a body is reported as FKF020 instead.
+Emitted by the generator when a method is explicitly marked `[ForgeMethod]` but cannot be a forge method, so it is skipped. The message says why: the method is not static, not declared `partial`, or has the wrong parameters for its return type. Create methods take exactly one parameter and return a value; update methods take two parameters (source, destination) and return `void`. A [generic forge method](generator.md#generic-method) takes the source (and, for an update method returning `void`, the destination) followed only by `Func<TIn, TOut>` mapper parameters, at most one per type pair. A `partial` method with a body is reported as FKF020 instead.
 
 ```csharp
 [Forge]
@@ -163,7 +193,7 @@ public static partial class MyForges
     public static PersonDto ToDto2(Person source) => new();     // FKF021 — not partial
 
     [ForgeMethod]
-    public static partial PersonDto ToDto3<T>(Person source);   // FKF021 — generic
+    public static partial Box<T> ToBox<T>(Box<T> source, int count);   // FKF021 — generic method parameter that isn't a Func mapper
 }
 ```
 
@@ -288,6 +318,44 @@ public static partial class MyForges
 }
 ```
 
+### FKF545 — Unsupported generic forge method
+
+| | |
+|--|--|
+| **Severity** | Error |
+| **Category** | FreakyKit.Forge.MethodShape |
+| **Message** | Generic forge method '{0}' {1} |
+
+A [generic forge method](generator.md#generic-method) uses something generic methods can't do. Nothing is generated for the class. The message names the reason:
+
+- `GenerateExpression = true` — an `Expression<Func<,>>` property can't be generic.
+- `[ForgePolymorphic]` — polymorphic dispatch methods can't be generic.
+- Dictionary ↔ object conversion (one side is a dictionary, the other isn't).
+
+Declare a closed (non-generic) forge method for these cases.
+
+```csharp
+[ForgeMethod(GenerateExpression = true)]
+public static partial ApiResponse<TOut> ToResponse<TIn, TOut>(ApiResponse<TIn> source, Func<TIn, TOut> map);  // FKF545
+```
+
+### FKF546 — Mapper parameter is not used
+
+| | |
+|--|--|
+| **Severity** | Warning |
+| **Category** | FreakyKit.Forge.MethodShape |
+| **Message** | Mapper parameter '{0}' of forge method '{1}' is never called: no member, collection element, dictionary value or constructor parameter maps '{2}' to '{3}' |
+
+A generic forge method calls a mapper parameter wherever a source value's type is the mapper's input type and the matching destination value's type is its output type. When nothing matches, callers still have to pass the mapper but it does nothing. Remove it, or check that the members that should use it have the same name and the mapper's types. The method is still generated.
+
+```csharp
+public class Box<T> { public T? Value { get; set; } }
+
+// FKF546: nothing in Box<TIn> → Box<TOut> maps int to string
+public static partial Box<TOut> Map<TIn, TOut>(Box<TIn> source, Func<TIn, TOut> map, Func<int, string> format);
+```
+
 ---
 
 ## Member Discovery
@@ -327,6 +395,8 @@ Informational. Emitted when `ShouldIncludeFields = true` is set on a `[ForgeMeth
 A property (or field) exists on the destination type but no member with a matching name was found on the source type. The member will be left at its default value. This is a warning, not an error — generation proceeds.
 
 > **Note:** Read-only destination members (get-only properties, init-only properties, readonly fields, const fields) are excluded from this check because the generator never assigns them. No FKF100 is emitted for members that cannot be written to.
+>
+> Members set through the selected constructor, and members an included `[ForgeIncludes]` profile assigns (e.g. the profile flattens `Customer.Name` into `CustomerName`), count as mapped. The same applies to FKF110.
 
 ### FKF101 — Source member unused
 
@@ -337,6 +407,8 @@ A property (or field) exists on the destination type but no member with a matchi
 | **Message** | Source member '{0}.{1}' has no matching member in destination type '{2}' and will not be mapped. |
 
 A member exists on the source type but the destination type has no corresponding member. The source member is simply not mapped. This is a warning, not an error.
+
+Source members that something else reads aren't reported: a flattened path's first segment, a constructor parameter (including one renamed with `[ForgeMap]`), or an assignment inherited from a `[ForgeIncludes]` profile. The same applies to FKF111.
 
 ### FKF102 — Member ignored via [ForgeIgnore]
 
@@ -429,7 +501,7 @@ public static partial Dest ToDest(Source source);
 | **Category** | FreakyKit.Forge.MemberMatching |
 | **Message** | Destination member '{0}.{1}' matches a source member but is read-only to the generated code and cannot be assigned. Add a public or internal setter, or exclude it with [ForgeIgnore]. |
 
-Emitted when a destination member matches a source member by name but the generated code cannot write it: a get-only property, a readonly field, a setter that isn't accessible from the forge class (`private set`, `protected set`, or `internal set` from another assembly that doesn't grant `[InternalsVisibleTo]`), or an init-only property in an update method. Members inherited from a base class count too; when a derived class re-declares the member with `new`, the derived declaration decides. Either make the setter public or internal, supply the value through a constructor parameter, or exclude the member with `[ForgeIgnore]` to suppress this diagnostic.
+Emitted when a destination member matches a source member by name but the generated code cannot write it: a get-only property, a readonly field, a setter that isn't accessible from the forge class (`private set`, `protected set`, or `internal set` from another assembly that doesn't grant `[InternalsVisibleTo]`), or an init-only property in an update method. Members inherited from a base class count too; when a derived class re-declares the member with `new`, the derived declaration decides. Either make the setter public or internal, supply the value through a constructor parameter, or exclude the member with `[ForgeIgnore]` to suppress this diagnostic. With `StrictMapping = true` it's reported as [FKF114](#fkf114--strict-read-only-destination-member) (Error) instead.
 
 ```csharp
 public class PersonDto { public string Name { get; private set; } }  // FKF107 — setter is private
@@ -514,6 +586,29 @@ To fix:
 [ForgeMethod(StrictMapping = true)]
 public static partial Dest ToDest(Source source);
 // FKF111 if Source has a member not present in Dest
+```
+
+### FKF114 — Strict: read-only destination member
+
+| | |
+|--|--|
+| **Severity** | Error |
+| **Category** | FreakyKit.Forge.MemberMatching |
+| **Message** | Destination member '{0}.{1}' matches a source member but is read-only to the generated code, so it is never mapped. StrictMapping is enabled — every name match must be mapped; add a public or internal setter, or exclude it with [ForgeIgnore]. |
+
+Emitted instead of FKF107 when `StrictMapping = true` on the `[ForgeMethod]`. The destination member has a same-named source member, but the generated code can't write it (get-only, `private set`, readonly field, or init-only in an update method), so strict mode would otherwise pass with that member never mapped. Members set through the selected constructor aren't reported.
+
+To fix:
+- Add a public or internal setter (or an `init` accessor, for a create method)
+- Set the member through a constructor parameter
+- Exclude the destination member with `[ForgeIgnore]`
+- Exclude the source member with `[ForgeIgnore]`, when nothing else reads it (the destination member then has no match)
+
+```csharp
+public class PersonDto { public string Name { get; private set; } = ""; }
+
+[ForgeMethod(StrictMapping = true)]
+public static partial PersonDto ToDto(Person source);   // FKF114 — Name matches but can't be assigned
 ```
 
 ### FKF112 — ForgeMap target is the member's own name
@@ -674,7 +769,7 @@ public static partial OrderDto ToDto(Order source);  // FKF544 — Address.Zip i
 | **Category** | FreakyKit.Forge.TypeSafety |
 | **Message** | Member '{0}': source type '{1}' is incompatible with destination type '{2}'. No forge conversion is available. |
 
-A source and destination member share a name but have different types, and no forge method, converter, or automatic conversion exists to bridge them. This is an error — generation is blocked.
+A source and destination member share a name but have different types, and no forge method, converter, or automatic conversion exists to bridge them. This is an error — generation is blocked. A forge method or converter on a `[ForgeUses]` class that the consuming class can't call (e.g. `private`) doesn't count. When a nested forge method exists but `AllowNestedForging` is off — for the member, or for the elements / values of a collection or dictionary member — it's FKF300 instead. A member an included `[ForgeIncludes]` profile assigns isn't reported.
 
 To fix:
 - Provide a forge method that converts between the two types and set `AllowNestedForging = true`
@@ -889,7 +984,9 @@ public static string ConvertDate2(DateTime value) => value.ToString("dd/MM/yyyy"
 | **Category** | FreakyKit.Forge.Nested |
 | **Message** | Member '{0}': source type '{1}' differs from destination type '{2}'. A forge method exists for this conversion but AllowNestedForging is false. |
 
-A member pair has different types and a forge method exists that could convert between them, but `AllowNestedForging` is false on the current method. Set `AllowNestedForging = true` on `[ForgeMethod]` to enable it. Without it, the member is skipped.
+A member pair has different types and a forge method exists that could convert between them — on the current forge class or on a `[ForgeUses]` class — but `AllowNestedForging` is false on the current method. Set `AllowNestedForging = true` on `[ForgeMethod]` to enable it. Without it, the member is skipped.
+
+The same applies to a collection or dictionary member whose elements / values only a nested forge method could map (`List<Order>` → `List<OrderDto>` with a `ToOrderDto` method): FKF300 and the member is skipped, not FKF200. A member an included `[ForgeIncludes]` profile assigns isn't reported.
 
 ```csharp
 [Forge]
@@ -1118,7 +1215,7 @@ public class Dest
 | **Category** | FreakyKit.Forge.Construction |
 | **Message** | Type '{0}' has multiple constructors that are equally viable for forge construction. |
 
-The destination type has multiple public constructors where all parameters can be satisfied from source members. The generator cannot choose between them. Add a parameterless constructor or reduce to a single viable constructor.
+The destination type has multiple accessible constructors where all parameters can be satisfied from source members. The generator cannot choose between them. Add a parameterless constructor or reduce to a single viable constructor.
 
 ### FKF501 — Missing constructor parameter
 
@@ -1138,7 +1235,7 @@ A required constructor parameter on the destination type has no matching source 
 | **Category** | FreakyKit.Forge.Construction |
 | **Message** | Type '{0}' has no viable constructor for forge construction. Provide a parameterless constructor or a constructor whose parameters can all be satisfied from source type '{1}'. |
 
-No public constructor on the destination type can be used. Either there are no public constructors at all, or all constructors have parameters that can't be matched from the source type.
+No constructor on the destination type can be used. Either none is accessible to generated code (`public`, or `internal` in the forge assembly or one that grants it `[InternalsVisibleTo]`), or every accessible constructor has parameters that can't be matched from the source type.
 
 ### FKF503 — Destination type not instantiable
 
@@ -1199,7 +1296,7 @@ See [projections.md](projections.md) for the full projection-expression referenc
 |--|--|
 | **Severity** | Warning |
 | **Category** | FreakyKit.Forge.MethodShape |
-| **Message** | Forge method '{0}' has GenerateExpression = true but defines a before/after hook; the hook will be invoked from the imperative method but not from the generated expression property. |
+| **Message** | Forge method '{0}' has GenerateExpression = true but defines a before/after hook; the hook will be invoked from the imperative method but not from the generated expression property |
 
 Expression trees can't invoke arbitrary side-effectful methods. Before/after hooks remain wired
 into the imperative partial method body but are omitted from the generated expression property.
@@ -1301,7 +1398,7 @@ Update methods (FKF504) and polymorphic dispatch methods (FKF805) have their own
 | **Category** | FreakyKit.Forge.MemberMatching |
 | **Message** | Member '{0}': condition method '{1}' not found. Verify the method name and that it exists in the forge class. |
 
-The `Condition` property on `[ForgeMap]` references a static method that doesn't exist in the forge class. The method must be defined before it can be used for conditional assignment.
+The `Condition` property on `[ForgeMap]` references a static method that doesn't exist on the forge class, its `[ForgeUses]` classes, or its `[ForgeIncludes]` profile classes. The method must be defined before it can be used for conditional assignment.
 
 **Fix:** Add the missing method or correct the method name reference.
 
@@ -1327,7 +1424,7 @@ internal static bool IsValidAge(Source source) => source.Age >= 0;
 
 The condition method exists but has the wrong signature. Condition methods must be:
 - Static
-- Accept exactly one parameter matching the source type
+- Accept exactly one parameter: the source type, or a base class or interface of it
 - Return `bool`
 
 **Fix:** Update the method signature to match requirements.
@@ -1336,11 +1433,14 @@ The condition method exists but has the wrong signature. Condition methods must 
 // Wrong — no parameters
 private static bool IsValid() => true;  // FKF511
 
-// Wrong — wrong parameter type
+// Wrong — wrong parameter type (unrelated, or more derived than the source)
 private static bool IsValid(OtherClass source) => true;  // FKF511
 
 // Correct
 private static bool IsValid(Source source) => true;
+
+// Also correct — Source derives from EntityBase
+private static bool IsValid(EntityBase source) => true;
 ```
 
 ### FKF512 — Condition method not accessible
@@ -1376,7 +1476,7 @@ internal static bool ShouldMap(Source source) => !string.IsNullOrEmpty(source.Na
 | **Category** | FreakyKit.Forge.MemberMatching |
 | **Message** | Member '{0}': condition method '{1}' exists in multiple included forge classes. Using '{2}' (first match); '{3}' is shadowed. |
 
-Condition method resolution searches the current forge class first, then falls back to classes listed in `[ForgeUses]`, in declaration order. If more than one included class declares a static method with the condition's name, the first one (by `[ForgeUses]` order) is used and the rest are shadowed.
+Condition method resolution searches the current forge class first, then falls back to classes listed in `[ForgeUses]`, in declaration order, then to `[ForgeIncludes]` profile classes. If more than one included class declares a static method with the condition's name, the first one (in that order) is used and the rest are shadowed.
 
 **Note:** This is a warning, not an error. It's intentional if you want a fallback, but it's worth knowing about to avoid calling the wrong method by accident.
 
@@ -1636,7 +1736,7 @@ public class Person { [ForgeIgnore(Side = ForgeIgnoreSide.Destination)] public s
 | FKF700 | Error | Dictionary key type is not `string` — only `Dictionary<string, T>` is supported |
 | FKF701 | Error | Unsupported dictionary value type (complex types, collections) |
 | FKF702 | Error | `MissingKeyPolicy.ReturnNull` used on non-nullable destination type |
-| FKF703 | Warning | Dictionary-to-object destination member can't be set after construction (get-only or init-only) |
+| FKF703 | Warning | Dictionary-to-object destination member can't be set after construction (get-only, `private set` or init-only) |
 
 **FKF700** fires when a forge method has a dictionary parameter or return type with a non-string key type. Only `Dictionary<string, T>` variants are supported.
 
@@ -1644,7 +1744,7 @@ public class Person { [ForgeIgnore(Side = ForgeIgnoreSide.Destination)] public s
 
 **FKF702** fires when `MissingKeyPolicy.ReturnNull` is used but the destination property type is non-nullable. Use `MissingKeyPolicy.UseDefault` or `MissingKeyPolicy.Skip` instead.
 
-**FKF703** fires when a dictionary-to-object method's destination has a member it can't assign. The generated method creates the object with `new T()` and then assigns each value it finds, so get-only and `init` properties (and readonly fields) can't be filled that way. The member is skipped and keeps its initial value. Give it a `set` accessor if it should come from the dictionary.
+**FKF703** fires when a dictionary-to-object method's destination has a member it can't assign. The generated method creates the object with `new T()` and then assigns each value it finds, so get-only, `private set` and `init` properties (and readonly fields) can't be filled that way. The member is skipped and keeps its initial value. Give it a `set` accessor if it should come from the dictionary.
 
 ```csharp
 public class Settings
@@ -1674,8 +1774,32 @@ public static partial Settings FromDict(Dictionary<string, object> dict);
 | FKF541 | Info | Inherited init-only assignment skipped in an update method |
 | FKF542 | Info | Inherited assignment deduplicated (diamond include) |
 | FKF543 | Warning | A compatible included method has errors — none of its assignments are inherited |
+| FKF547 | Warning | Inherited assignment skipped — it calls a profile mapper the consuming method has no counterpart for |
 
 **FKF543** fires on the consuming forge method when an included profile method is type-compatible but cannot be generated itself, for example because its destination is an abstract class with no viable constructor. The profile method's own errors are reported separately; fix those and the assignments are inherited again.
+
+**FKF547** applies to [generic profile methods](attributes.md#generic-profile-methods). An inherited assignment that calls one of the profile's `Func<TIn, TOut>` mappers calls the consuming method's mapper with the same types instead. When the consuming method has none (a non-generic consuming method has no mappers at all), that member isn't inherited and the consuming method maps it, or reports it, on its own:
+
+```csharp
+// Fields, which only the profile method maps (ShouldIncludeFields); a property the consuming method also sees
+// would be its own type mismatch (FKF200) instead
+public class Base<T> { public T Value = default!; public int Version; }
+public class BaseDto<T> { public T Value = default!; public int Version; }
+public class Derived : Base<int> { public string Name { get; set; } = ""; }
+public class DerivedDto : BaseDto<string> { public string Name { get; set; } = ""; }
+
+[Forge] public static partial class Profiles
+{
+    [ForgeMethod(ShouldIncludeFields = true)]
+    public static partial BaseDto<TOut> ToBase<TIn, TOut>(Base<TIn> source, Func<TIn, TOut> map);
+}
+
+[Forge, ForgeIncludes(typeof(Profiles))]
+public static partial class Forges
+{
+    public static partial DerivedDto ToDto(Derived source);   // FKF547 — Value needs a Func<int, string>; Version is inherited
+}
+```
 
 See [attributes.md](attributes.md) for `[ForgeIncludes]` usage.
 

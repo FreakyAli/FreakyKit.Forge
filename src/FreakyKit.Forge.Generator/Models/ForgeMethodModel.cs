@@ -75,6 +75,29 @@ internal sealed class ForgeMethodModel : IEquatable<ForgeMethodModel>
     /// </summary>
     public IReadOnlyList<PolymorphicMappingModel> PolymorphicMappings { get; }
 
+    /// <summary>
+    /// For generic forge methods: the type parameter list (<c>&lt;TIn, TOut&gt;</c>). Empty otherwise.
+    /// </summary>
+    public string TypeParameterList { get; }
+
+    /// <summary>
+    /// For generic forge methods: the parameters after the source, with a leading comma
+    /// (<c>, global::System.Func&lt;TIn, TOut&gt; map</c>). Empty otherwise.
+    /// </summary>
+    public string ExtraParameters { get; }
+
+    /// <summary>
+    /// For generic forge methods: the names of the parameters after the source, with a leading comma
+    /// (<c>, map</c>), for the extension forwarder's call. Empty otherwise.
+    /// </summary>
+    public string ExtraArguments { get; }
+
+    /// <summary>
+    /// For generic forge methods: the type parameter constraint clauses, each with a leading space
+    /// (<c> where TIn : class</c>). A partial method's implementation repeats its declaration's constraints.
+    /// </summary>
+    public string ConstraintClauses { get; }
+
     public ForgeMethodModel(
         string methodName,
         string accessibility,
@@ -100,7 +123,11 @@ internal sealed class ForgeMethodModel : IEquatable<ForgeMethodModel>
         int dictMissingKeyPolicy = 0,
         int dictNullValuePolicy = 0,
         string? dictValueType = null,
-        IReadOnlyList<PolymorphicMappingModel>? polymorphicMappings = null)
+        IReadOnlyList<PolymorphicMappingModel>? polymorphicMappings = null,
+        string typeParameterList = "",
+        string extraParameters = "",
+        string extraArguments = "",
+        string constraintClauses = "")
     {
         MethodName = methodName;
         Accessibility = accessibility;
@@ -127,7 +154,77 @@ internal sealed class ForgeMethodModel : IEquatable<ForgeMethodModel>
         DictNullValuePolicy = dictNullValuePolicy;
         DictValueType = dictValueType;
         PolymorphicMappings = polymorphicMappings ?? Array.Empty<PolymorphicMappingModel>();
+        TypeParameterList = typeParameterList;
+        ExtraParameters = extraParameters;
+        ExtraArguments = extraArguments;
+        ConstraintClauses = constraintClauses;
     }
+
+    /// <summary>A copy carrying a generic forge method's signature parts.</summary>
+    public ForgeMethodModel WithGenericSignature(string typeParameterList, string extraParameters, string extraArguments, string constraintClauses) =>
+        new(
+            methodName: MethodName,
+            accessibility: Accessibility,
+            sourceTypeFqn: SourceTypeFqn,
+            sourceTypeShortName: SourceTypeShortName,
+            sourceParameterName: SourceParameterName,
+            destTypeFqn: DestTypeFqn,
+            destTypeShortName: DestTypeShortName,
+            construction: Construction,
+            assignments: Assignments,
+            nestedMethods: NestedMethods,
+            methodKind: MethodKind,
+            destParameterName: DestParameterName,
+            beforeHookName: BeforeHookName,
+            afterHookName: AfterHookName,
+            sourceFilePath: SourceFilePath,
+            sourceLineNumber: SourceLineNumber,
+            collectionProjectExpression: CollectionProjectExpression,
+            concreteDictInstantiationName: ConcreteDictInstantiationName,
+            generateExpression: GenerateExpression,
+            expressionPropertyName: ExpressionPropertyName,
+            dictKeyCasingPolicy: DictKeyCasingPolicy,
+            dictMissingKeyPolicy: DictMissingKeyPolicy,
+            dictNullValuePolicy: DictNullValuePolicy,
+            dictValueType: DictValueType,
+            polymorphicMappings: PolymorphicMappings,
+            typeParameterList: typeParameterList,
+            extraParameters: extraParameters,
+            extraArguments: extraArguments,
+            constraintClauses: constraintClauses);
+
+    /// <summary>A copy with different assignments (used when merging <c>[ForgeIncludes]</c> profile assignments).</summary>
+    public ForgeMethodModel WithAssignments(IReadOnlyList<MemberAssignmentModel> assignments) =>
+        new(
+            methodName: MethodName,
+            accessibility: Accessibility,
+            sourceTypeFqn: SourceTypeFqn,
+            sourceTypeShortName: SourceTypeShortName,
+            sourceParameterName: SourceParameterName,
+            destTypeFqn: DestTypeFqn,
+            destTypeShortName: DestTypeShortName,
+            construction: Construction,
+            assignments: assignments,
+            nestedMethods: NestedMethods,
+            methodKind: MethodKind,
+            destParameterName: DestParameterName,
+            beforeHookName: BeforeHookName,
+            afterHookName: AfterHookName,
+            sourceFilePath: SourceFilePath,
+            sourceLineNumber: SourceLineNumber,
+            collectionProjectExpression: CollectionProjectExpression,
+            concreteDictInstantiationName: ConcreteDictInstantiationName,
+            generateExpression: GenerateExpression,
+            expressionPropertyName: ExpressionPropertyName,
+            dictKeyCasingPolicy: DictKeyCasingPolicy,
+            dictMissingKeyPolicy: DictMissingKeyPolicy,
+            dictNullValuePolicy: DictNullValuePolicy,
+            dictValueType: DictValueType,
+            polymorphicMappings: PolymorphicMappings,
+            typeParameterList: TypeParameterList,
+            extraParameters: ExtraParameters,
+            extraArguments: ExtraArguments,
+            constraintClauses: ConstraintClauses);
 
     public bool Equals(ForgeMethodModel other)
     {
@@ -156,7 +253,11 @@ internal sealed class ForgeMethodModel : IEquatable<ForgeMethodModel>
             && DictMissingKeyPolicy == other.DictMissingKeyPolicy
             && DictNullValuePolicy == other.DictNullValuePolicy
             && DictValueType == other.DictValueType
-            && PolymorphicMappings.SequenceEqual(other.PolymorphicMappings);
+            && PolymorphicMappings.SequenceEqual(other.PolymorphicMappings)
+            && TypeParameterList == other.TypeParameterList
+            && ExtraParameters == other.ExtraParameters
+            && ExtraArguments == other.ExtraArguments
+            && ConstraintClauses == other.ConstraintClauses;
     }
 
     public override bool Equals(object obj) => Equals(obj as ForgeMethodModel);
@@ -189,6 +290,9 @@ internal sealed class ForgeMethodModel : IEquatable<ForgeMethodModel>
             hash = hash * 31 + DictNullValuePolicy.GetHashCode();
             hash = hash * 31 + (DictValueType?.GetHashCode() ?? 0);
             hash = hash * 31 + PolymorphicMappings.Count;
+            hash = hash * 31 + (TypeParameterList?.GetHashCode() ?? 0);
+            hash = hash * 31 + (ExtraParameters?.GetHashCode() ?? 0);
+            hash = hash * 31 + (ConstraintClauses?.GetHashCode() ?? 0);
             return hash;
         }
     }

@@ -39,7 +39,7 @@ public sealed class ExplicitModeGeneratorTests : GeneratorTestBase
     public void ExplicitMode_NonAttributedMethod_NoGeneratedBody()
     {
         // In explicit mode, a properly-shaped method without [ForgeMethod] is skipped.
-        // The generator still emits the class wrapper, but no method body is generated.
+        // With nothing to implement, no file is generated for the class.
         const string source = """
             using FreakyKit.Forge;
             namespace TestNs
@@ -56,11 +56,9 @@ public sealed class ExplicitModeGeneratorTests : GeneratorTestBase
             """;
 
         var result = RunGenerator(source);
-        var generated = AssertSingleGeneratedFile(result);
-        // No method body generated for non-attributed method in explicit mode
-        Assert.DoesNotContain("ToDest", generated);
-        // The class wrapper is still emitted even with no methods
-        Assert.Contains("MyForges", generated);
+        // (The declaration itself is CS8795 without a body; the analyzer explains it with FKF002.)
+        Assert.DoesNotContain(result.Diagnostics, d => d.Severity == Microsoft.CodeAnalysis.DiagnosticSeverity.Error);
+        AssertNoGeneratedSource(result);
     }
 
     [Fact]

@@ -546,8 +546,74 @@ public sealed class CrossClassNestedForgeTests : GeneratorTestBase
 
         var result = RunGenerator(source);
         AssertNoErrors(result);
-        var generated = AssertGeneratedFiles(result, 2);
+        var generated = AssertSingleGeneratedFile(result);
         Assert.Contains("global::TestNs.Converters.IntToString(source.Zip)", generated);
         Assert.Contains("global::TestNs.Converters.IntToString(x)", generated);
+    }
+
+    [Fact]
+    public void ForgeUses_PrivateNestedMethod_NotCalled_EmitsFKF200()
+    {
+        // The call would be emitted in PersonForges, which can't reach a private method of AddressForges
+        // (previously generated, failing with CS0122). Converters from [ForgeUses] classes follow the same rule.
+        const string source = """
+            using FreakyKit.Forge;
+            namespace TestNs
+            {
+                public class Address { public string City { get; set; } = ""; }
+                public class AddressDto { public string City { get; set; } = ""; }
+                public class Person { public Address Home { get; set; } = new(); }
+                public class PersonDto { public AddressDto Home { get; set; } = new(); }
+
+                [Forge(ShouldIncludePrivate = true)]
+                public static partial class AddressForges { private static partial AddressDto ToDto(Address source); }
+
+                [Forge]
+                [ForgeUses(typeof(AddressForges))]
+                public static partial class PersonForges
+                {
+                    [ForgeMethod(AllowNestedForging = true)]
+                    public static partial PersonDto ToDto(Person source);
+                }
+            }
+            """;
+
+        var result = RunGenerator(source);
+        Assert.Contains(result.Diagnostics, d => d.Id == "FKF200");
+        Assert.DoesNotContain(result.RunResult.GeneratedTrees, t => t.FilePath.EndsWith("TestNs_PersonForges.Forge.g.cs"));
+    }
+
+    [Fact]
+    public void ForgeUses_InternalNestedMethod_SameAssembly_Called()
+    {
+        const string source = """
+            using FreakyKit.Forge;
+            namespace TestNs
+            {
+                public class Address { public string City { get; set; } = ""; }
+                public class AddressDto { public string City { get; set; } = ""; }
+                public class Person { public Address Home { get; set; } = new(); }
+                public class PersonDto { public AddressDto Home { get; set; } = new(); }
+
+                [Forge]
+                public static partial class AddressForges { internal static partial AddressDto ToDto(Address source); }
+
+                [Forge]
+                [ForgeUses(typeof(AddressForges))]
+                public static partial class PersonForges
+                {
+                    [ForgeMethod(AllowNestedForging = true)]
+                    public static partial PersonDto ToDto(Person source);
+                }
+            }
+            """;
+
+        var result = RunGenerator(source);
+        AssertNoErrors(result);
+        var personOutput = result.RunResult.GeneratedTrees
+            .Where(t => t.FilePath.EndsWith("TestNs_PersonForges.Forge.g.cs"))
+            .Select(t => t.GetText().ToString())
+            .Single();
+        Assert.Contains("global::TestNs.AddressForges.ToDto(source.Home)", personOutput);
     }
 }

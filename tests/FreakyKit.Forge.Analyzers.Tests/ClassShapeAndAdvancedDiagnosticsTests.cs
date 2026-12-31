@@ -462,7 +462,7 @@ public sealed class ClassShapeAndAdvancedDiagnosticsTests : AnalyzerTestBase
                 }
             }
             """;
-        AssertContainsDiagnostic(source, "FKF503");
+        AssertToolchainContainsDiagnostic(source, "FKF503");
     }
 
     [Fact]
@@ -481,7 +481,7 @@ public sealed class ClassShapeAndAdvancedDiagnosticsTests : AnalyzerTestBase
                 }
             }
             """;
-        AssertContainsDiagnostic(source, "FKF503");
+        AssertToolchainContainsDiagnostic(source, "FKF503");
     }
 
     [Fact]
@@ -500,7 +500,7 @@ public sealed class ClassShapeAndAdvancedDiagnosticsTests : AnalyzerTestBase
                 }
             }
             """;
-        AssertNotContainsDiagnostic(source, "FKF503");
+        AssertToolchainNotContainsDiagnostic(source, "FKF503");
     }
 
     [Fact]
@@ -520,6 +520,6 @@ public sealed class ClassShapeAndAdvancedDiagnosticsTests : AnalyzerTestBase
                 }
             }
             """;
-        AssertContainsDiagnostic(source, "FKF503");
+        AssertToolchainContainsDiagnostic(source, "FKF503");
     }
 }
