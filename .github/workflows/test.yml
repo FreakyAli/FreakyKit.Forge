@@ -18,6 +18,7 @@ permissions:
   contents: read
   checks: write
   pull-requests: write
+  id-token: write   # lets the Codecov upload authenticate with GitHub OIDC instead of a token secret
 
 env:
   DOTNET_SKIP_FIRST_TIME_EXPERIENCE: 1
@@ -38,7 +39,7 @@ jobs:
       - name: Setup .NET
         uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: 9.0.x
+          dotnet-version: 10.0.x
 
       - name: Restore dependencies
         run: dotnet restore
@@ -47,7 +48,16 @@ jobs:
         run: dotnet build --configuration Release --no-restore
 
       - name: Run Unit Tests
-        run: dotnet test --configuration Release --no-build -- --report-trx --results-directory ${{ github.workspace }}/TestResults
+        run: dotnet test --configuration Release --no-build --report-trx --coverlet --coverlet-output-format cobertura --coverlet-include "[FreakyKit.Forge*]*" --results-directory ${{ github.workspace }}/TestResults
+
+      # push (master) and pull_request runs only: a workflow_run run would report the coverage against the wrong commit
+      - name: Upload Coverage to Codecov
+        uses: codecov/codecov-action@v5
+        if: github.event_name != 'workflow_run'
+        with:
+          use_oidc: true
+          files: TestResults/coverage.cobertura.*.xml
+          fail_ci_if_error: false
 
       - name: Upload Test Results
         uses: actions/upload-artifact@v4
